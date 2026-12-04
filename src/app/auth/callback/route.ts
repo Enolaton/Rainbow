@@ -23,7 +23,8 @@ export async function GET(request: NextRequest) {
     .eq("id", userData.user.id)
     .maybeSingle();
 
-  if (!profile) {
+  // 비밀번호 재설정 링크로 들어온 경우에는 프로필이 없어도 재설정 화면으로 보낸다.
+  if (!profile && !next.startsWith("/auth/reset")) {
     return NextResponse.redirect(`${origin}/onboarding?next=${encodeURIComponent(next)}`);
   }
   return NextResponse.redirect(`${origin}${next}`);
