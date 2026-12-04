@@ -232,3 +232,9 @@ data/raw/
 *.tsbuildinfo
 next-env.d.ts
 /node_modules
+
+# 로컬 환경변수 / Supabase CLI 임시 파일
+.env.local
+.env.*.local
+/supabase/.temp/
+/supabase/.branches/
