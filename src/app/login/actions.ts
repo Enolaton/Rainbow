@@ -62,14 +62,22 @@ export async function signUpWithEmail(_prev: AuthFormState, form: FormData): Pro
     if (error.code === "over_email_send_rate_limit" || error.code === "over_request_rate_limit") {
       return { error: "요청이 너무 많아요. 잠시 후 다시 시도해 주세요.", email };
     }
+    // 기본 메일 서버(커스텀 SMTP 미설정)는 팀 멤버 외 주소로 보내지 못해 email_address_not_authorized 가 난다.
+    // 사용자에게는 상세를 숨기고, 원인 파악용으로 코드만 서버 로그에 남긴다(이메일 주소는 남기지 않는다).
+    console.error("signUp failed:", error.code ?? error.status);
     return { error: "가입하지 못했어요. 잠시 후 다시 시도해 주세요.", email };
   }
 
   // 이메일 인증을 끈 환경에서는 가입과 동시에 세션이 생긴다.
   if (data.session) redirect(`/onboarding?next=${encodeURIComponent(next)}`);
 
-  // 이미 가입된 이메일이어도 같은 문구를 보여 준다(계정 존재 여부 노출 방지).
-  return { notice: "인증 메일을 보냈어요. 메일의 링크를 누르면 가입이 완료돼요.", email };
+  // 이미 가입된 이메일이면 Supabase 가 메일을 보내지 않고도 성공처럼 응답한다. 계정 존재 여부는 숨겨야 하므로
+  // 같은 문구를 보여 주되, 메일이 오지 않는 흔한 이유를 함께 안내한다.
+  return {
+    notice:
+      "인증 메일을 보냈어요. 메일의 링크를 누르면 가입이 완료돼요. 메일이 오지 않는다면 이미 가입한 이메일일 수 있어요. 구글·카카오로 가입했다면 그 방식으로 로그인해 주세요.",
+    email,
+  };
 }
 
 export async function signInWithEmail(_prev: AuthFormState, form: FormData): Promise<AuthFormState> {
