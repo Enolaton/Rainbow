@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Rainbow: 공공데이터 원본 응답 (로컬 검증용)
+data/raw/
