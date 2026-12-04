@@ -42,10 +42,12 @@ npm run dev                         # http://localhost:3000
 | 공공데이터 수집 (쓰기는 service role 만) | `places`, `snapshots`, `latest_snapshots`(view), `events` |
 | 서비스 | `profiles`, `groups`, `group_members`, `outing_requests`, `request_participants`, `request_inputs`, `recommendations`, `votes` |
 
-- 그룹 참여는 `join_group(code)` RPC 로만 한다(정원 검사 포함). 그룹원에게는 `group_members_public(group_id)` 로 닉네임·연령대·취향만 보인다.
+- 그룹 참여는 `join_group(code, likes, dislikes)` RPC 로만 한다(정원 검사 포함). 취향 두 값이 null 이면 저장된 성향을, 값이 있으면 이 그룹에서만 쓸 성향을 쓴다. 그룹별 성향은 `set_member_preferences(group_id, likes, dislikes)` 로 바꾼다.
+- 그룹원에게는 `group_members_public(group_id)` 로 닉네임·연령대·취향(그룹별 성향이 있으면 그것)만 보인다.
+- 그룹 목적은 `solo`(정원 1명), `family`, `friends`, `date` 네 가지다.
 - 출발지(`request_inputs`)는 본인에게만 보인다. 추천 계산은 서버(service role)에서 한다.
 - 공유 링크는 `get_shared_recommendation(id)` 로 추천 결과(`result`)만 공개한다.
-- 마이그레이션은 파일명 순서대로 적용한다: `…000_init_schema` → `…100_seed_places` → `…200_snapshot_retention`.
+- 마이그레이션은 파일명 순서대로 적용한다: `…000_init_schema` → `…100_seed_places` → `…200_snapshot_retention` → `…300_group_purposes` → `…400_group_member_preferences`.
 - `places` 시드(121곳)는 `supabase/migrations/20261204000100_seed_places.sql` 이다. 출처는 citydata 페이지의 「서울시 주요 121장소 목록.xlsx」. 자치구·좌표는 목록에 없어 「영역.zip」으로 별도 마이그레이션에서 채운다.
 
 ## 데이터 수집 (Edge Function)
