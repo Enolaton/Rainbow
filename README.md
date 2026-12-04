@@ -17,3 +17,18 @@ node scripts/check-citydata.mjs --sample                 # 키 발급 전 동작
 
 - 원본 XML: `data/raw/citydata/` (커밋 제외)
 - 요약표: `data/citydata-check.md`
+
+## 웹 앱 (Next.js)
+
+Next.js(App Router) + TypeScript + Tailwind, 배포는 Vercel, 백엔드는 Supabase.
+
+```powershell
+npm install
+Copy-Item .env.example .env.local   # 그다음 .env.local 에 Supabase 값 입력
+npm run dev                         # http://localhost:3000
+```
+
+- `src/lib/supabase/client.ts`: 브라우저용 Supabase 클라이언트
+- `src/lib/supabase/server.ts`: 서버 컴포넌트·Route Handler용 Supabase 클라이언트
+
+브랜치 구조: `main` ← `dev` ← `feature/*`. 기능 브랜치의 PR은 `dev`를 대상으로 연다.
