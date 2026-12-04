@@ -224,3 +224,11 @@ __marimo__/
 
 # Rainbow: 공공데이터 원본 응답 (로컬 검증용)
 data/raw/
+
+# Rainbow: Next.js
+/.next/
+/out/
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+/node_modules
