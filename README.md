@@ -32,3 +32,17 @@ npm run dev                         # http://localhost:3000
 - `src/lib/supabase/server.ts`: 서버 컴포넌트·Route Handler용 Supabase 클라이언트
 
 브랜치 구조: `main` ← `dev` ← `feature/*`. 기능 브랜치의 PR은 `dev`를 대상으로 연다.
+
+## 데이터베이스 (Supabase)
+
+스키마는 `supabase/migrations/` 의 SQL 로 관리한다. 새 Supabase 프로젝트의 SQL Editor 에 순서대로 실행하거나, Supabase CLI 를 쓰면 `supabase db push` 로 적용한다.
+
+| 구분 | 테이블 |
+| --- | --- |
+| 공공데이터 수집 (쓰기는 service role 만) | `places`, `snapshots`, `latest_snapshots`(view), `events` |
+| 서비스 | `profiles`, `groups`, `group_members`, `outing_requests`, `request_participants`, `request_inputs`, `recommendations`, `votes` |
+
+- 그룹 참여는 `join_group(code)` RPC 로만 한다(정원 검사 포함). 그룹원에게는 `group_members_public(group_id)` 로 닉네임·연령대·취향만 보인다.
+- 출발지(`request_inputs`)는 본인에게만 보인다. 추천 계산은 서버(service role)에서 한다.
+- 공유 링크는 `get_shared_recommendation(id)` 로 추천 결과(`result`)만 공개한다.
+- `places` 시드는 citydata 페이지의 「서울시 주요 121장소 목록.xlsx」 로 채운다(별도 작업).
