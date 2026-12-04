@@ -45,4 +45,4 @@ npm run dev                         # http://localhost:3000
 - 그룹 참여는 `join_group(code)` RPC 로만 한다(정원 검사 포함). 그룹원에게는 `group_members_public(group_id)` 로 닉네임·연령대·취향만 보인다.
 - 출발지(`request_inputs`)는 본인에게만 보인다. 추천 계산은 서버(service role)에서 한다.
 - 공유 링크는 `get_shared_recommendation(id)` 로 추천 결과(`result`)만 공개한다.
-- `places` 시드는 citydata 페이지의 「서울시 주요 121장소 목록.xlsx」 로 채운다(별도 작업).
+- `places` 시드(121곳)는 `supabase/migrations/20261204000100_seed_places.sql` 이다. 출처는 citydata 페이지의 「서울시 주요 121장소 목록.xlsx」. 자치구·좌표는 목록에 없어 「영역.zip」으로 별도 마이그레이션에서 채운다.
