@@ -1,0 +1,6 @@
+{
+  "imports": {
+    "fast-xml-parser": "npm:fast-xml-parser@^5.12.1",
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@2"
+  }
+}

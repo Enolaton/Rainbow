@@ -45,4 +45,30 @@ npm run dev                         # http://localhost:3000
 - 그룹 참여는 `join_group(code)` RPC 로만 한다(정원 검사 포함). 그룹원에게는 `group_members_public(group_id)` 로 닉네임·연령대·취향만 보인다.
 - 출발지(`request_inputs`)는 본인에게만 보인다. 추천 계산은 서버(service role)에서 한다.
 - 공유 링크는 `get_shared_recommendation(id)` 로 추천 결과(`result`)만 공개한다.
+- 마이그레이션은 파일명 순서대로 적용한다: `…000_init_schema` → `…100_seed_places` → `…200_snapshot_retention`.
 - `places` 시드(121곳)는 `supabase/migrations/20261204000100_seed_places.sql` 이다. 출처는 citydata 페이지의 「서울시 주요 121장소 목록.xlsx」. 자치구·좌표는 목록에 없어 「영역.zip」으로 별도 마이그레이션에서 채운다.
+
+## 데이터 수집 (Edge Function)
+
+`supabase/functions/collect-citydata/` 가 `places` 의 121곳을 돌며 citydata 를 호출하고, 혼잡도·날씨·결제 필드만 파싱해 `snapshots` 에 저장한다. 30분마다 pg_cron 이 호출하고, 3일이 지난 행은 매일 삭제한다.
+
+| 파일 | 역할 |
+| --- | --- |
+| `parse.ts` | XML → `snapshots` 컬럼. 오류 코드는 `CityDataError` |
+| `collector.ts` | 호출·재시도·저장. 응답의 `AREA_CD` 가 요청과 다르면 저장하지 않는다 |
+| `index.ts` | Deno 진입점(인증, 환경 연결). 로직 없음 |
+
+```powershell
+npm test    # parse / collector 단위 테스트 (Node, 실제 응답을 줄인 fixture 사용)
+```
+
+배포 (Supabase CLI 필요):
+
+```powershell
+supabase functions deploy collect-citydata --no-verify-jwt
+supabase secrets set SEOUL_API_KEY=<키> COLLECTOR_SECRET=<임의의 긴 문자열>
+```
+
+이후 `supabase/cron/collector.sql` 의 안내대로 SQL Editor 에서 스케줄을 건다. `--no-verify-jwt` 로 배포하므로 요청은 `x-collector-secret` 헤더로 인증한다. 수동 시험은 `?limit=3` 처럼 앞의 N곳만 수집할 수 있다.
+
+> `index.ts` 는 Deno 에서만 실행되어 로컬에서 시험하지 못했다. 배포 후 `?limit=3` 으로 먼저 확인할 것.

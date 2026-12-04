@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Deno 런타임 코드. Node 테스트(npm test)로 검증한다.
+    "supabase/functions/**",
   ]),
 ]);
 
