@@ -162,14 +162,6 @@ export default function PrivacyPage() {
         <li>경찰청 사이버수사국: 국번 없이 182</li>
       </ul>
 
-      <h2 className={h2}>11. 처리방침의 변경</h2>
-      <p className={p}>
-        내용이 바뀌면 시행 7일 전에, 이용자의 권리에 중대한 영향을 주는 변경은 30일 전에 이 페이지에서 알립니다.
-      </p>
-      <ul className={`${ul} mt-1`}>
-        <li>{PRIVACY_UPDATED} 시행(최초)</li>
-      </ul>
-
       <p className="mt-8 text-center">
         <Link href="/" className="text-sm text-zinc-500 underline">홈으로</Link>
       </p>

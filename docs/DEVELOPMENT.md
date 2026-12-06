@@ -1,0 +1,83 @@
+# 무지개 개발 문서
+
+> 서비스 소개와 사용법은 [README](../README.md)에 있습니다. 이 문서는 개발·운영용입니다. 아래 명령은 저장소 루트에서 실행합니다.
+
+서로 다른 성향의 사람들이 모여 하나의 그룹을 이루고, 서울시 실시간 공공데이터(날씨·혼잡도·카드 결제)를 근거로 오늘 갈 곳을 추천받는 서비스.
+
+기획안: https://claude.ai/artifact/FbrSxA8Vvuw6xRo5UFxRAr
+
+## citydata 검증 스크립트
+
+서울시 실시간 도시데이터 API가 장소별로 혼잡도·날씨·결제·문화행사 필드를 실제로 채워 주는지 확인한다. Node.js 18 이상, 추가 패키지 없음.
+
+```powershell
+Copy-Item .env.example .env   # 그다음 .env 에 SEOUL_API_KEY 입력
+node scripts/check-citydata.mjs                          # 기본 장소 4곳
+node scripts/check-citydata.mjs 강남역 "홍대 관광특구"       # 장소 지정 (장소명 또는 POI 코드)
+node scripts/check-citydata.mjs --sample                 # 키 발급 전 동작 확인 (항상 같은 예시 장소가 옴)
+```
+
+- 원본 XML: `data/raw/citydata/` (커밋 제외)
+- 요약표: `data/citydata-check.md`
+
+## 웹 앱 (Next.js)
+
+Next.js(App Router) + TypeScript + Tailwind, 배포는 Vercel, 백엔드는 Supabase.
+
+```powershell
+npm install
+Copy-Item .env.example .env.local   # 그다음 .env.local 에 Supabase 값, SUPABASE_SERVICE_ROLE_KEY(추천 계산용), KAKAO_REST_API_KEY 입력
+npm run dev                         # http://localhost:3000
+```
+
+- `src/lib/supabase/client.ts`: 브라우저용 Supabase 클라이언트
+- `src/lib/supabase/server.ts`: 서버 컴포넌트·Route Handler용 Supabase 클라이언트
+
+브랜치 구조: `main` ← `dev` ← `feature/*`. 기능 브랜치의 PR은 `dev`를 대상으로 연다.
+
+## 데이터베이스 (Supabase)
+
+스키마는 `supabase/migrations/` 의 SQL 로 관리한다. 새 Supabase 프로젝트의 SQL Editor 에 순서대로 실행하거나, Supabase CLI 를 쓰면 `supabase db push` 로 적용한다.
+
+| 구분 | 테이블 |
+| --- | --- |
+| 공공데이터 수집 (쓰기는 service role 만) | `places`, `snapshots`, `latest_snapshots`(view), `events` |
+| 서비스 | `profiles`, `groups`, `group_members`, `outing_requests`, `request_participants`, `request_inputs`, `recommendations`, `votes` |
+
+- 그룹 참여는 `join_group(code, likes, dislikes)` RPC 로만 한다(정원 검사 포함). 취향 두 값이 null 이면 저장된 성향을, 값이 있으면 이 그룹에서만 쓸 성향을 쓴다. 그룹별 성향은 `set_member_preferences(group_id, likes, dislikes)` 로 바꾼다.
+- 그룹원에게는 `group_members_public(group_id)` 로 닉네임·연령대·취향(그룹별 성향이 있으면 그것)만 보인다.
+- 그룹 목적은 `solo`(정원 1명), `family`, `friends`, `date` 네 가지다.
+- 출발지(`request_inputs`)는 본인에게만 보인다. 추천 계산은 서버(service role)에서 한다.
+- 공유 링크는 `get_shared_recommendation(id)` 로 추천 결과(`result`)만 공개한다.
+- 마이그레이션은 파일명 순서대로 적용한다: `…000_init_schema` → `…100_seed_places` → `…200_snapshot_retention` → `…300_group_purposes` → `…400_group_member_preferences`.
+- `places` 시드(121곳)는 `supabase/migrations/20261204000100_seed_places.sql` 이다. 출처는 citydata 페이지의 「서울시 주요 121장소 목록.xlsx」. 자치구·좌표는 목록에 없어 「영역.zip」으로 별도 마이그레이션에서 채운다.
+
+- 마이그레이션은 위 목록 뒤로 `20261206000000_place_areas` → `…100_outing_requests` → `…200_travel_tolerance` → `…300_request_redesign` → `…400_outing_items` 순서로 이어진다.
+- 출발 지역 선택용 행정동 목록(`src/lib/data/dongs.json`, 약 3,560곳)은 `scripts/build-dongs.mjs` 가 만든다. 받는 파일(`ver20261001`)과 사용법은 스크립트 머리말에 있다. 경계 전체가 아니라 동마다 대표점(소수점 3자리)만 쓴다.
+  - **출처 표시(CC BY 4.0, 공공누리 제1유형):** 본 데이터는 통계청 통계지리정보서비스(SGIS, https://sgis.kostat.go.kr)에서 공공누리 제1유형(출처표시)으로 개방한 행정동 경계를 vuski/admdongkor(https://github.com/vuski/admdongkor)가 가공해 CC BY 4.0(https://creativecommons.org/licenses/by/4.0/deed.ko)으로 배포한 것이며, 무지개는 여기서 동마다 대표 좌표만 추출해 사용했다. 같은 문구를 동네 선택 화면에도 둔다(`DONG_ATTRIBUTION`).
+  - 원저장소는 일부 지역 경계가 실제와 다를 수 있고 경계가 중요한 용도는 이용자가 직접 확인하라고 안내한다. 우리는 경계가 아니라 대표점만 쓴다.
+
+## 데이터 수집 (Edge Function)
+
+`supabase/functions/collect-citydata/` 가 `places` 의 121곳을 돌며 citydata 를 호출하고, 혼잡도·날씨·결제 필드만 파싱해 `snapshots` 에 저장한다. 30분마다 pg_cron 이 호출하고, 3일이 지난 행은 매일 삭제한다.
+
+| 파일 | 역할 |
+| --- | --- |
+| `parse.ts` | XML → `snapshots` 컬럼. 오류 코드는 `CityDataError` |
+| `collector.ts` | 호출·재시도·저장. 응답의 `AREA_CD` 가 요청과 다르면 저장하지 않는다 |
+| `index.ts` | Deno 진입점(인증, 환경 연결). 로직 없음 |
+
+```powershell
+npm test    # parse / collector 단위 테스트 (Node, 실제 응답을 줄인 fixture 사용)
+```
+
+배포 (Supabase CLI 필요):
+
+```powershell
+supabase functions deploy collect-citydata --no-verify-jwt
+supabase secrets set SEOUL_API_KEY=<키> COLLECTOR_SECRET=<임의의 긴 문자열>
+```
+
+이후 `supabase/cron/collector.sql` 의 안내대로 SQL Editor 에서 스케줄을 건다. `--no-verify-jwt` 로 배포하므로 요청은 `x-collector-secret` 헤더로 인증한다. 수동 시험은 `?limit=3` 처럼 앞의 N곳만 수집할 수 있다.
+
+> `index.ts` 는 Deno 에서만 실행되어 로컬에서 시험하지 못했다. 배포 후 `?limit=3` 으로 먼저 확인할 것.
