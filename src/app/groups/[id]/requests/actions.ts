@@ -3,7 +3,8 @@
 import { redirect } from "next/navigation";
 import { isUuid, parseConditionForm, parseRequestForm } from "@/lib/outings";
 import type { PublicMember } from "@/lib/groups";
-import { searchStations } from "@/lib/kakao-local";
+import { NEARBY_CATEGORIES, parseItems, type ItemKind, type Nearby, type NearbyCategory } from "@/lib/itinerary";
+import { searchNearby, searchStations } from "@/lib/kakao-local";
 import type { Region } from "@/lib/regions";
 import { runRecommendation } from "@/lib/recommend-run";
 import { createClient } from "@/lib/supabase/server";
@@ -134,5 +135,82 @@ export async function retryRecommendation(requestId: string, groupId: string): P
   if (!me || !request) redirect(here);
 
   await runRecommendation(requestId, { force: request.status === "recommended" });
+  redirect(here);
+}
+
+/** 추천 3곳 중 하나에 투표한다(바꿀 수 있다). 참여자만 할 수 있고, 검증은 DB 함수가 한다. */
+export async function voteAction(recommendationId: string, choice: number, groupId: string, requestId: string): Promise<void> {
+  if (!isUuid(recommendationId) || !isUuid(groupId) || !isUuid(requestId)) return;
+  const here = `/groups/${groupId}/requests/${requestId}`;
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) redirect(`/login?next=${encodeURIComponent(here)}`);
+  const { error } = await supabase.rpc("cast_vote", { p_recommendation_id: recommendationId, p_choice: choice });
+  if (error && error.code !== "P0001" && error.code !== "P0002") console.error("cast_vote failed:", error.code);
+  redirect(here);
+}
+
+export type NearbyState = { items: Nearby[]; error?: string };
+
+/** 고른 추천 장소 주변의 식당·카페. 장소 좌표는 서버가 DB 에서 읽고, 로그인한 그룹원만 쓸 수 있다. */
+export async function searchNearbyAction(requestId: string, placeId: number, category: string): Promise<NearbyState> {
+  if (!isUuid(requestId) || !Number.isInteger(placeId) || !NEARBY_CATEGORIES.includes(category as NearbyCategory)) {
+    return { items: [], error: "검색할 수 없어요." };
+  }
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) return { items: [], error: "로그인이 필요해요." };
+  const { data: request } = await supabase.from("outing_requests").select("id").eq("id", requestId).maybeSingle();
+  if (!request) return { items: [], error: "요청을 찾을 수 없어요." };
+  const { data: place } = await supabase.from("places").select("lat, lng").eq("id", placeId).maybeSingle();
+  if (!place || place.lat === null || place.lng === null) return { items: [], error: "장소를 찾을 수 없어요." };
+
+  const items = await searchNearby({ lat: place.lat, lng: place.lng }, category as NearbyCategory);
+  if (items === null) return { items: [], error: `검색하지 못했어요. ${GENERIC}` };
+  return { items };
+}
+
+export interface ConfirmState {
+  error?: string;
+}
+
+/** 일정을 확정한다. 요청을 만든 사람만 할 수 있다(DB 함수가 확인). */
+export async function confirmOutingAction(_prev: ConfirmState, form: FormData): Promise<ConfirmState> {
+  const groupId = typeof form.get("group_id") === "string" ? (form.get("group_id") as string) : "";
+  const requestId = typeof form.get("request_id") === "string" ? (form.get("request_id") as string) : "";
+  if (!isUuid(groupId) || !isUuid(requestId)) return { error: "요청을 찾을 수 없어요." };
+  const here = `/groups/${groupId}/requests/${requestId}`;
+
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) redirect(`/login?next=${encodeURIComponent(here)}`);
+
+  const { data: request } = await supabase.from("outing_requests").select("meals").eq("id", requestId).maybeSingle();
+  if (!request) return { error: "요청을 찾을 수 없어요." };
+
+  const { data: places } = await supabase.from("places").select("id, name, lat, lng");
+  const byId = new Map((places ?? []).map((p) => [p.id, p]));
+  const allowed = ["lunch", "dinner", "cafe", "drink"].filter((k) => (request.meals as string[]).includes(k)) as ItemKind[];
+  const parsed = parseItems(
+    form.get("items"),
+    (id) => {
+      const p = byId.get(id);
+      return p && p.lat !== null && p.lng !== null ? { name: p.name, lat: p.lat, lng: p.lng } : null;
+    },
+    allowed,
+  );
+  if (!parsed.ok) return { error: parsed.error };
+
+  // 주 장소의 place_id 는 DB 함수에 함께 넘긴다.
+  const raw = JSON.parse(form.get("items") as string) as { place_id?: number }[];
+  const items = parsed.value.map((it, i) => ({ ...it, place_id: i === 0 ? raw[0].place_id : null }));
+
+  const { error } = await supabase.rpc("confirm_outing", { p_request_id: requestId, p_items: items });
+  if (error) {
+    if (error.code === "28000") redirect(`/login?next=${encodeURIComponent(here)}`);
+    if (error.code === "P0001" || error.code === "P0002") return { error: error.message };
+    console.error("confirm_outing failed:", error.code);
+    return { error: `확정하지 못했어요. ${GENERIC}` };
+  }
   redirect(here);
 }
