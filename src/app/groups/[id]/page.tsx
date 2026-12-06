@@ -25,7 +25,14 @@ async function GroupDetail({ params }: { params: PageProps<"/groups/[id]">["para
   // 집·회사 위치와 성별은 제외된 공개용 정보만 받는다.
   const { data } = await supabase.rpc("group_members_public", { p_group_id: id });
   const members = (data ?? []) as PublicMember[];
-  const isOwner = group.owner_id === userData.user.id;
+
+  // 나들이 요청 목록(최근 순). 그룹 멤버라면 RLS 로 읽을 수 있다.
+  const { data: requests } = await supabase
+    .from("outing_requests")
+    .select("id, target_date, status, request_participants(submitted_at)")
+    .eq("group_id", id)
+    .order("target_date", { ascending: false })
+    .limit(10);
 
   return (
     <>
@@ -60,7 +67,36 @@ async function GroupDetail({ params }: { params: PageProps<"/groups/[id]">["para
         </ul>
       </section>
 
-      {isOwner && <p className="text-xs text-zinc-500">나들이 요청과 추천은 다음 단계에서 열려요.</p>}
+      <section className="w-full text-left">
+        <h2 className="mb-2 text-sm font-medium">나들이</h2>
+        <Link
+          href={`/groups/${id}/requests/new`}
+          className="mb-3 block rounded-lg bg-zinc-900 px-4 py-3 text-center font-semibold text-white dark:bg-white dark:text-zinc-900"
+        >
+          나들이 요청 만들기
+        </Link>
+        {requests && requests.length > 0 ? (
+          <ul className="flex flex-col gap-2">
+            {requests.map((r) => {
+              const total = r.request_participants.length;
+              const submitted = r.request_participants.filter((p) => p.submitted_at).length;
+              return (
+                <li key={r.id}>
+                  <Link
+                    href={`/groups/${id}/requests/${r.id}`}
+                    className="flex items-center justify-between rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700"
+                  >
+                    <span className="font-semibold">{r.target_date}</span>
+                    <span className="text-sm text-zinc-500">입력 {submitted}/{total}명</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="text-sm text-zinc-500">아직 나들이 요청이 없어요.</p>
+        )}
+      </section>
     </>
   );
 }
