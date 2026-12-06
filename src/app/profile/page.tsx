@@ -47,6 +47,7 @@ export default function ProfilePage() {
       <Suspense fallback={<p className="text-sm text-zinc-500">불러오는 중…</p>}>
         <ProfileContent />
       </Suspense>
+      <Link href="/privacy" className="text-sm text-zinc-500 underline">개인정보처리방침</Link>
       <Link href="/" className="text-sm text-zinc-500 underline">홈으로</Link>
     </main>
   );
