@@ -3,6 +3,8 @@
 import { redirect } from "next/navigation";
 import { isUuid, parseConditionForm, parseRequestForm } from "@/lib/outings";
 import type { PublicMember } from "@/lib/groups";
+import { searchStations } from "@/lib/kakao-local";
+import type { Region } from "@/lib/regions";
 import { createClient } from "@/lib/supabase/server";
 
 export interface RequestFormState {
@@ -31,18 +33,20 @@ export async function createRequest(_prev: RequestFormState, form: FormData): Pr
   const { data: userData } = await supabase.auth.getUser();
   if (!userData.user) redirect(`/login?next=${encodeURIComponent(`/groups/${groupId}/requests/new`)}`);
 
-  const { data: group } = await supabase.from("groups").select("max_members").eq("id", groupId).maybeSingle();
+  const { data: group } = await supabase.from("groups").select("id").eq("id", groupId).maybeSingle();
   if (!group) return { errors: { form: "그룹을 찾을 수 없어요." }, values };
   const { data: members } = await supabase.rpc("group_members_public", { p_group_id: groupId });
   const memberIds = ((members ?? []) as PublicMember[]).map((m) => m.user_id);
 
-  const parsed = parseRequestForm(form, memberIds, userData.user.id, group.max_members);
+  const parsed = parseRequestForm(form, memberIds, userData.user.id);
   if (!parsed.ok) return { errors: parsed.errors, values };
 
   const { data: requestId, error } = await supabase.rpc("create_outing_request", {
     p_group_id: groupId,
     p_target_date: parsed.value.target_date,
-    p_guest_count: parsed.value.guest_count,
+    p_budget_band: parsed.value.budget_band,
+    p_purpose: parsed.value.purpose,
+    p_meals: parsed.value.meals,
     p_member_ids: parsed.value.member_ids,
   });
   if (error) {
@@ -56,7 +60,23 @@ export async function createRequest(_prev: RequestFormState, form: FormData): Pr
   redirect(`/groups/${groupId}/requests/${requestId}`);
 }
 
-/** 내 그날 조건을 저장한다(처음 입력과 수정). 출발지 좌표는 DB 가 고른 장소에서 가져온다. */
+export type RegionSearchState = { regions: Region[]; error?: string };
+
+/** 출발 지하철역 검색. 로그인한 사용자만 쓸 수 있어 카카오 쿼터를 아낀다. */
+export async function searchStationsAction(query: string): Promise<RegionSearchState> {
+  const q = query.trim().slice(0, 40);
+  if (q.length < 1) return { regions: [] };
+
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) return { regions: [], error: "로그인이 필요해요." };
+
+  const regions = await searchStations(q);
+  if (regions === null) return { regions: [], error: `검색하지 못했어요. ${GENERIC}` };
+  return { regions };
+}
+
+/** 내 그날 조건을 저장한다(처음 입력과 수정). 출발 지역 이름과 좌표는 검색 결과에서 고른 값이다. */
 export async function saveCondition(_prev: RequestFormState, form: FormData): Promise<RequestFormState> {
   const values = rawValues(form);
   const groupId = typeof form.get("group_id") === "string" ? (form.get("group_id") as string) : "";
@@ -73,11 +93,11 @@ export async function saveCondition(_prev: RequestFormState, form: FormData): Pr
 
   const { error } = await supabase.rpc("submit_request_input", {
     p_request_id: requestId,
-    p_start_place_id: parsed.value.start_place_id,
-    p_available_from: `${parsed.value.available_from}:00`,
-    p_available_to: `${parsed.value.available_to}:00`,
+    p_start_label: parsed.value.start_label,
+    p_start_lat: parsed.value.start_lat,
+    p_start_lng: parsed.value.start_lng,
     p_mood: parsed.value.mood,
-    p_budget_band: parsed.value.budget_band,
+    p_travel_tolerance: parsed.value.travel_tolerance,
   });
   if (error) {
     if (error.code === "28000") redirect(`/login?next=${encodeURIComponent(here)}`);

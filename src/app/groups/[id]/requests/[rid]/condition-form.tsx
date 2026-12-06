@@ -1,35 +1,31 @@
 "use client";
 
-import { useActionState } from "react";
-import { BUDGET_BANDS } from "@/lib/profile";
+import { useActionState, useState } from "react";
 import { MOODS } from "@/lib/outings";
+import type { Region } from "@/lib/regions";
+import { TOLERANCES } from "@/lib/travel";
 import { saveCondition, type RequestFormState } from "../actions";
+import { RegionPicker } from "./region-picker";
 
-const field = "w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 dark:border-zinc-700";
-
-export interface PlaceOption {
-  id: number;
-  name: string;
-}
+const chip =
+  "cursor-pointer rounded-lg border border-zinc-300 px-2 py-3 text-center text-sm has-[:checked]:border-zinc-900 has-[:checked]:bg-zinc-900 has-[:checked]:text-white dark:border-zinc-700 dark:has-[:checked]:border-white dark:has-[:checked]:bg-white dark:has-[:checked]:text-zinc-900";
 
 export interface ConditionDefaults {
-  start_place_id: string;
-  available_from: string;
-  available_to: string;
+  start_label: string;
+  start_lat: string;
+  start_lng: string;
   mood: string;
-  budget_band: string;
+  travel_tolerance: string;
 }
 
 export function ConditionForm({
   groupId,
   requestId,
-  places,
   defaults,
   saved,
 }: {
   groupId: string;
   requestId: string;
-  places: PlaceOption[];
   defaults: ConditionDefaults;
   saved: boolean;
 }) {
@@ -43,44 +39,43 @@ export function ConditionForm({
       </p>
     ) : null;
 
+  // 고른 출발 지역. 저장에 실패해 되돌아왔을 때도 고른 값을 유지한다.
+  const [picked, setPicked] = useState<Region | null>(() => {
+    const label = str("start_label");
+    const lat = Number(str("start_lat"));
+    const lng = Number(str("start_lng"));
+    return label && str("start_lat") !== "" && Number.isFinite(lat) && Number.isFinite(lng) ? { label, lat, lng } : null;
+  });
+
   return (
     <form action={action} className="flex w-full flex-col gap-5 text-left">
       <input type="hidden" name="group_id" value={groupId} />
       <input type="hidden" name="request_id" value={requestId} />
+      <input type="hidden" name="start_label" value={picked?.label ?? ""} />
+      <input type="hidden" name="start_lat" value={picked ? String(picked.lat) : ""} />
+      <input type="hidden" name="start_lng" value={picked ? String(picked.lng) : ""} />
 
       <div>
-        <label htmlFor="start_place_id" className="mb-1 block text-sm font-medium">출발지 *</label>
-        <select id="start_place_id" name="start_place_id" required defaultValue={str("start_place_id")} className={field}>
-          <option value="">가까운 장소를 골라 주세요</option>
-          {places.map((p) => (
-            <option key={p.id} value={p.id}>{p.name}</option>
-          ))}
-        </select>
-        <p className="mt-1 text-xs text-zinc-500">서울 주요 121곳 중 출발할 곳과 가까운 곳을 고르면 돼요. 다른 멤버에게는 보이지 않아요.</p>
-        {err("start_place_id")}
-      </div>
-
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label htmlFor="available_from" className="mb-1 block text-sm font-medium">가능 시작 *</label>
-          <input id="available_from" name="available_from" type="time" required defaultValue={str("available_from")} className={field} />
-          {err("available_from")}
-        </div>
-        <div>
-          <label htmlFor="available_to" className="mb-1 block text-sm font-medium">가능 끝 *</label>
-          <input id="available_to" name="available_to" type="time" required defaultValue={str("available_to")} className={field} />
-          {err("available_to")}
-        </div>
+        <span className="mb-1 block text-sm font-medium">출발 지역 *</span>
+        {picked ? (
+          <p className="rounded-lg bg-zinc-100 px-3 py-2 text-sm dark:bg-zinc-800">
+            {picked.label}
+            <button type="button" onClick={() => setPicked(null)} className="ml-2 text-xs text-zinc-500 underline">
+              바꾸기
+            </button>
+          </p>
+        ) : (
+          <RegionPicker onPick={setPicked} />
+        )}
+        <p className="mt-1 text-xs text-zinc-500">출발할 곳과 가까운 지하철역이나 동네를 고르면 돼요. 전국 어디든 괜찮아요. 정확한 주소는 저장하지 않고, 다른 멤버에게도 보이지 않아요.</p>
+        {err("start_label")}
       </div>
 
       <fieldset>
         <legend className="mb-1 block text-sm font-medium">오늘의 기분 *</legend>
         <div className="grid grid-cols-2 gap-2">
           {MOODS.map((m) => (
-            <label
-              key={m.value}
-              className="cursor-pointer rounded-lg border border-zinc-300 px-3 py-3 text-center has-[:checked]:border-zinc-900 has-[:checked]:bg-zinc-900 has-[:checked]:text-white dark:border-zinc-700 dark:has-[:checked]:border-white dark:has-[:checked]:bg-white dark:has-[:checked]:text-zinc-900"
-            >
+            <label key={m.value} className={chip}>
               <input type="radio" name="mood" value={m.value} required defaultChecked={str("mood") === m.value} className="sr-only" />
               {m.label}
             </label>
@@ -89,16 +84,19 @@ export function ConditionForm({
         {err("mood")}
       </fieldset>
 
-      <div>
-        <label htmlFor="budget_band" className="mb-1 block text-sm font-medium">1인 예산 *</label>
-        <select id="budget_band" name="budget_band" required defaultValue={str("budget_band")} className={field}>
-          <option value="">골라 주세요</option>
-          {BUDGET_BANDS.map((b) => (
-            <option key={b.value} value={b.value}>{b.label}</option>
+      <fieldset>
+        <legend className="mb-1 block text-sm font-medium">오늘 이동은 얼마나 괜찮나요? *</legend>
+        <div className="grid grid-cols-3 gap-2">
+          {TOLERANCES.map((t) => (
+            <label key={t.value} className={chip}>
+              <input type="radio" name="travel_tolerance" value={t.value} required defaultChecked={str("travel_tolerance") === t.value} className="sr-only" />
+              {t.label}
+            </label>
           ))}
-        </select>
-        {err("budget_band")}
-      </div>
+        </div>
+        <p className="mt-1 text-xs text-zinc-500">적게: 한 방향 30분 이내 · 보통: 60분 이내가 좋아요 · 상관없어요: 멀어도 괜찮아요.</p>
+        {err("travel_tolerance")}
+      </fieldset>
 
       {errors.form && <p role="alert" className="text-sm text-red-600">{errors.form}</p>}
       <button

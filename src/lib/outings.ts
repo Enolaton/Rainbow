@@ -2,6 +2,7 @@
 // 같은 규칙을 DB 함수(create_outing_request, submit_request_input)가 다시 검증한다. 최종 방어선은 DB 다.
 
 import { BUDGET_BANDS } from "./profile.ts";
+import { parseTolerance, type Tolerance } from "./travel.ts";
 
 /** 그날의 기분. DB 함수 submit_request_input 의 허용 값과 같아야 한다. */
 export const MOODS = [
@@ -19,6 +20,37 @@ export function moodLabel(value: string | null): string {
 
 export function budgetLabel(value: number | null): string {
   return BUDGET_BANDS.find((b) => b.value === value)?.label ?? "-";
+}
+
+/** 모임 목적. DB 함수 create_outing_request 의 허용 값과 같아야 한다. */
+export const PURPOSES = [
+  { value: "food", label: "식사 중심" },
+  { value: "play", label: "놀거리 중심" },
+  { value: "both", label: "둘 다" },
+] as const;
+
+export type Purpose = (typeof PURPOSES)[number]["value"];
+
+/** 끼니·식사 구성. DB 의 outing_requests.meals 허용 값과 같아야 한다. */
+export const MEALS = [
+  { value: "lunch", label: "점심" },
+  { value: "dinner", label: "저녁" },
+  { value: "cafe", label: "카페" },
+  { value: "drink", label: "술" },
+] as const;
+
+export type Meal = (typeof MEALS)[number]["value"];
+
+export function purposeLabel(value: string | null): string {
+  return PURPOSES.find((p) => p.value === value)?.label ?? "-";
+}
+
+export function mealsLabel(values: readonly string[] | null): string {
+  if (!values || values.length === 0) return "-";
+  // 화면에서는 점심 → 저녁 → 카페 → 술 순서로 보여 준다.
+  return MEALS.filter((m) => values.includes(m.value))
+    .map((m) => m.label)
+    .join("·");
 }
 
 /** 요청할 수 있는 날짜 범위: 오늘부터 90일(DB 함수와 같다). */
@@ -44,9 +76,16 @@ function isRealDate(value: string): boolean {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (v: string): boolean => UUID.test(v);
 
+function text(form: FormData, key: string): string {
+  const v = form.get(key);
+  return typeof v === "string" ? v.trim() : "";
+}
+
 export interface RequestInput {
   target_date: string;
-  guest_count: number;
+  budget_band: number;
+  purpose: Purpose;
+  meals: Meal[];
   member_ids: string[];
 }
 
@@ -55,80 +94,84 @@ export type RequestParse = { ok: true; value: RequestInput } | { ok: false; erro
 /**
  * 요청 생성 폼 검증.
  * groupMemberIds: 이 그룹의 멤버 id(서버가 DB 에서 읽은 값). 만든 사람(creatorId)은 항상 참여자에 포함한다.
- * maxMembers: 그룹 정원. 참여 인원 + 비회원 동행이 이를 넘을 수 없다.
  */
 export function parseRequestForm(
   form: FormData,
   groupMemberIds: readonly string[],
   creatorId: string,
-  maxMembers: number,
   now: Date = new Date(),
 ): RequestParse {
   const errors: Record<string, string> = {};
 
-  const rawDate = form.get("target_date");
-  const target_date = typeof rawDate === "string" ? rawDate.trim() : "";
+  const target_date = text(form, "target_date");
   const today = todayKst(now);
   if (!isRealDate(target_date)) errors.target_date = "날짜를 골라 주세요.";
   else if (target_date < today || target_date > addDays(today, MAX_DAYS_AHEAD)) {
     errors.target_date = `오늘부터 ${MAX_DAYS_AHEAD}일 안의 날짜를 골라 주세요.`;
   }
 
-  const rawGuests = form.get("guest_count");
-  const guestText = typeof rawGuests === "string" ? rawGuests.trim() : "";
-  const guest_count = guestText === "" ? 0 : Number(guestText);
-  if (!Number.isInteger(guest_count) || guest_count < 0) errors.guest_count = "비회원 동행 인원은 0 이상의 정수로 입력해 주세요.";
+  const budgetText = text(form, "budget_band");
+  const budget_band = Number(budgetText);
+  if (!BUDGET_BANDS.some((b) => String(b.value) === budgetText)) errors.budget_band = "예산을 골라 주세요.";
+
+  const purpose = PURPOSES.find((p) => p.value === text(form, "purpose"))?.value;
+  if (!purpose) errors.purpose = "모임 목적을 골라 주세요.";
+
+  const pickedMeals = form.getAll("meals").filter((v): v is string => typeof v === "string");
+  const meals = MEALS.filter((m) => pickedMeals.includes(m.value)).map((m) => m.value);
+  if (meals.length === 0) errors.meals = "끼니 구성을 하나 이상 골라 주세요.";
 
   const picked = form.getAll("member_ids").filter((v): v is string => typeof v === "string");
   const member_ids = [...new Set([creatorId, ...picked])].filter((id) => groupMemberIds.includes(id));
 
-  if (!errors.guest_count && member_ids.length + guest_count > maxMembers) {
-    errors.guest_count = `참여 인원과 비회원 동행을 합쳐 ${maxMembers}명을 넘을 수 없어요.`;
-  }
-
-  if (Object.keys(errors).length > 0) return { ok: false, errors };
-  return { ok: true, value: { target_date, guest_count, member_ids } };
+  if (Object.keys(errors).length > 0 || !purpose) return { ok: false, errors };
+  return { ok: true, value: { target_date, budget_band, purpose, meals, member_ids } };
 }
 
 export interface ConditionInput {
-  start_place_id: number;
-  available_from: string; // HH:MM
-  available_to: string; // HH:MM
+  start_label: string;
+  start_lat: number;
+  start_lng: number;
   mood: Mood;
-  budget_band: number;
+  travel_tolerance: Tolerance;
 }
 
 export type ConditionParse = { ok: true; value: ConditionInput } | { ok: false; errors: Record<string, string> };
 
-const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** 출발 지역 좌표는 한반도 범위 안이어야 한다(DB 함수와 같다). */
+export function inKorea(lat: number, lng: number): boolean {
+  return Number.isFinite(lat) && Number.isFinite(lng) && lat >= 33 && lat <= 39 && lng >= 124 && lng <= 132;
+}
 
-/** 조건 입력 폼 검증. 출발지는 places.id(121곳 중 하나)로 받는다. 실제 존재 여부와 좌표는 DB 가 확인한다. */
+/**
+ * 조건 입력 폼 검증. 출발 지역은 서버가 카카오 검색으로 찾아 준 후보 중 사용자가 고른 이름과 좌표로 받는다.
+ * 좌표는 소수점 3자리(약 100m)로 줄여 저장한다.
+ */
 export function parseConditionForm(form: FormData): ConditionParse {
   const errors: Record<string, string> = {};
-  const str = (k: string): string => {
-    const v = form.get(k);
-    return typeof v === "string" ? v.trim() : "";
-  };
 
-  const placeText = str("start_place_id");
-  const start_place_id = Number(placeText);
-  if (!/^\d{1,6}$/.test(placeText) || start_place_id < 1) errors.start_place_id = "출발지를 골라 주세요.";
-
-  const available_from = str("available_from");
-  const available_to = str("available_to");
-  if (!TIME.test(available_from)) errors.available_from = "시작 시간을 입력해 주세요.";
-  if (!TIME.test(available_to)) errors.available_to = "끝나는 시간을 입력해 주세요.";
-  if (!errors.available_from && !errors.available_to && available_from >= available_to) {
-    errors.available_to = "끝나는 시간은 시작 시간보다 늦어야 해요.";
+  const start_label = text(form, "start_label");
+  const lat = Number(text(form, "start_lat"));
+  const lng = Number(text(form, "start_lng"));
+  if (start_label.length < 1 || start_label.length > 60 || text(form, "start_lat") === "" || !inKorea(lat, lng)) {
+    errors.start_label = "출발 지역을 검색해서 골라 주세요.";
   }
 
-  const mood = MOODS.find((m) => m.value === str("mood"))?.value;
+  const mood = MOODS.find((m) => m.value === text(form, "mood"))?.value;
   if (!mood) errors.mood = "기분을 골라 주세요.";
 
-  const budgetText = str("budget_band");
-  const budget_band = Number(budgetText);
-  if (!BUDGET_BANDS.some((b) => String(b.value) === budgetText)) errors.budget_band = "예산을 골라 주세요.";
+  const travel_tolerance = parseTolerance(text(form, "travel_tolerance"));
+  if (!travel_tolerance) errors.travel_tolerance = "이동 허용도를 골라 주세요.";
 
-  if (Object.keys(errors).length > 0 || !mood) return { ok: false, errors };
-  return { ok: true, value: { start_place_id, available_from, available_to, mood, budget_band } };
+  if (Object.keys(errors).length > 0 || !mood || !travel_tolerance) return { ok: false, errors };
+  return {
+    ok: true,
+    value: {
+      start_label,
+      start_lat: Math.round(lat * 1000) / 1000,
+      start_lng: Math.round(lng * 1000) / 1000,
+      mood,
+      travel_tolerance,
+    },
+  };
 }
