@@ -1,0 +1,225 @@
+// 추천 실행(서버 전용): 참여자 조건과 최신 스냅샷을 읽어 점수를 계산하고 recommendations 에 저장한다.
+// 다른 사람의 출발지는 RLS 로 숨겨져 있어 service role 이 필요하다. 호출한 쪽이 요청의 참여자임을 먼저 확인해야 한다.
+// 점수 계산은 recommend.ts(순수 함수), 이동시간 조회는 kakao-routes.ts.
+
+import { travelTime } from "./kakao-routes.ts";
+import {
+  ageBandOf,
+  scorePlaces,
+  shortlist,
+  type EngineInput,
+  type GroupType,
+  type PlaceInfo,
+  type Person,
+  type Scored,
+  type TravelMatrix,
+} from "./recommend.ts";
+import { parseTolerance } from "./travel.ts";
+import { createAdminClient } from "./supabase/admin.ts";
+
+/** 이동시간을 조회할 후보 수. 조회 수 = 후보 수 × 서로 다른 출발지 수라 카카오 일일 한도를 아끼려 작게 둔다. */
+export const SHORTLIST_SIZE = 8;
+export const TOP_N = 3;
+const CONCURRENCY = 4;
+
+/** groups.type → 가중치 유형. 'couple' 은 데이트. */
+export function groupTypeOf(type: string): GroupType {
+  return type === "couple" ? "date" : type === "family" || type === "solo" ? type : "friends";
+}
+
+export type RunResult = { ok: true; recommendationId: string } | { ok: false; reason: "config" | "state" | "failed" };
+
+const startKey = (lat: number, lng: number) => `${lat.toFixed(3)},${lng.toFixed(3)}`;
+
+/** 최대 CONCURRENCY 개씩 병렬로 실행한다. */
+async function pool<T, R>(items: T[], fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i]);
+      }
+    }),
+  );
+  return out;
+}
+
+/**
+ * 요청의 추천을 계산해 저장한다.
+ * - 처음: status 가 collecting 이고 모두 입력했을 때만. 'recommended' 로 먼저 바꿔 두 번 실행을 막고, 실패하면 되돌린다.
+ * - force: 이미 추천된 요청을 다시 계산해 새 추천을 추가한다(최신 것이 쓰인다).
+ */
+export async function runRecommendation(requestId: string, opts: { force?: boolean } = {}): Promise<RunResult> {
+  const db = createAdminClient();
+  if (!db) {
+    console.error("SUPABASE_SERVICE_ROLE_KEY 가 설정돼 있지 않아요.");
+    return { ok: false, reason: "config" };
+  }
+
+  const { data: request } = await db
+    .from("outing_requests")
+    .select("id, group_id, budget_band, purpose, status")
+    .eq("id", requestId)
+    .maybeSingle();
+  if (!request) return { ok: false, reason: "state" };
+
+  const { data: parts } = await db.from("request_participants").select("user_id, submitted_at").eq("request_id", requestId);
+  const participants = parts ?? [];
+  if (participants.length === 0 || participants.some((p) => !p.submitted_at)) return { ok: false, reason: "state" };
+
+  // 중복 실행 방지: collecting → recommended 를 한 번에 가져간 쪽만 계산한다.
+  let claimed = false;
+  if (opts.force) {
+    if (request.status !== "recommended") return { ok: false, reason: "state" };
+  } else {
+    if (request.status !== "collecting") return { ok: false, reason: "state" };
+    const { data } = await db
+      .from("outing_requests")
+      .update({ status: "recommended" })
+      .eq("id", requestId)
+      .eq("status", "collecting")
+      .select("id");
+    if (!data || data.length === 0) return { ok: false, reason: "state" };
+    claimed = true;
+  }
+
+  try {
+    const id = await compute(db, request, participants.map((p) => p.user_id));
+    return { ok: true, recommendationId: id };
+  } catch (e) {
+    console.error("runRecommendation failed:", e instanceof Error ? e.message : "error");
+    if (claimed) await db.from("outing_requests").update({ status: "collecting" }).eq("id", requestId);
+    return { ok: false, reason: "failed" };
+  }
+}
+
+type Db = NonNullable<ReturnType<typeof createAdminClient>>;
+
+async function compute(
+  db: Db,
+  request: { id: string; group_id: string; budget_band: number; purpose: string },
+  userIds: string[],
+): Promise<string> {
+  const [{ data: group }, { data: inputs }, { data: profiles }, { data: members }, { data: places }, { data: snaps }] =
+    await Promise.all([
+      db.from("groups").select("type").eq("id", request.group_id).single(),
+      db.from("request_inputs").select("user_id, start_lat, start_lng, mood, travel_tolerance").eq("request_id", request.id),
+      db.from("profiles").select("id, birth_year, likes, dislikes").in("id", userIds),
+      db.from("group_members").select("user_id, likes, dislikes").eq("group_id", request.group_id).in("user_id", userIds),
+      db.from("places").select("id, name, category, lat, lng, tags"),
+      db.from("latest_snapshots").select(
+        "place_id, congest_lvl, cmrcl_age_rate, cmrcl_by_category, pay_cnt, pay_amt_min, pay_amt_max, temp, precipitation, precpt_type, pm10, pm25, air_idx, weather_alerts",
+      ),
+    ]);
+  if (!group || !inputs || !profiles || !places || !snaps) throw new Error("데이터를 읽지 못했어요");
+
+  const year = new Date().getFullYear();
+  const profileOf = new Map(profiles.map((p) => [p.id, p]));
+  const memberOf = new Map((members ?? []).map((m) => [m.user_id, m]));
+  const starts = new Map<string, { lat: number; lng: number }>();
+  const people: Person[] = [];
+  const startOfPerson = new Map<string, string>();
+
+  for (const input of inputs) {
+    const profile = profileOf.get(input.user_id);
+    const tolerance = parseTolerance(input.travel_tolerance);
+    if (!profile || !tolerance || input.start_lat === null || input.start_lng === null) continue;
+    const member = memberOf.get(input.user_id);
+    people.push({
+      id: input.user_id,
+      age_band: ageBandOf(profile.birth_year, year),
+      // 그룹에서 따로 정하지 않았으면(null) 저장된 내 성향을 쓴다.
+      likes: member?.likes ?? profile.likes ?? [],
+      dislikes: member?.dislikes ?? profile.dislikes ?? [],
+      mood: input.mood,
+      tolerance,
+    });
+    const key = startKey(Number(input.start_lat), Number(input.start_lng));
+    starts.set(key, { lat: Number(input.start_lat), lng: Number(input.start_lng) });
+    startOfPerson.set(input.user_id, key);
+  }
+  if (people.length !== userIds.length) throw new Error("입력이 빠진 참여자가 있어요");
+
+  const snapOf = new Map(snaps.map((s) => [s.place_id, s]));
+  const coords = new Map(places.map((p) => [p.id, p]));
+  const placeInfos: PlaceInfo[] = places.flatMap((p) => {
+    const s = snapOf.get(p.id);
+    if (!s || p.lat === null || p.lng === null) return []; // 실시간 데이터가 없는 장소는 추천하지 않는다
+    return [
+      {
+        id: p.id,
+        name: p.name,
+        category: p.category,
+        tags: p.tags ?? [],
+        congest_lvl: s.congest_lvl,
+        cmrcl_age_rate: s.cmrcl_age_rate,
+        cmrcl_by_category: s.cmrcl_by_category,
+        pay_cnt: s.pay_cnt,
+        pay_amt_min: s.pay_amt_min === null ? null : Number(s.pay_amt_min),
+        pay_amt_max: s.pay_amt_max === null ? null : Number(s.pay_amt_max),
+        temp: s.temp === null ? null : Number(s.temp),
+        precipitation: s.precipitation === null ? null : Number(s.precipitation),
+        precpt_type: s.precpt_type,
+        pm10: s.pm10 === null ? null : Number(s.pm10),
+        pm25: s.pm25 === null ? null : Number(s.pm25),
+        air_idx: s.air_idx,
+        weather_alerts: s.weather_alerts,
+      },
+    ];
+  });
+
+  const base: EngineInput = {
+    groupType: groupTypeOf(group.type),
+    budgetBand: request.budget_band,
+    purpose: request.purpose as EngineInput["purpose"],
+    people,
+    places: placeInfos,
+  };
+
+  // 1차: 이동을 뺀 점수 상위 후보만 골라 이동시간을 조회한다(출발지가 같은 사람은 한 번만).
+  const picked = shortlist(base, SHORTLIST_SIZE);
+  const pairs = [...starts.entries()].flatMap(([key, from]) => picked.map((place) => ({ key, from, place })));
+  const minutes = await pool(pairs, async ({ from, place }) => {
+    const c = coords.get(place.id)!;
+    const r = await travelTime(from, { lat: c.lat as number, lng: c.lng as number });
+    return r?.minutes ?? null;
+  });
+  const byStart = new Map<string, Map<number, number | null>>();
+  pairs.forEach((pair, i) => {
+    if (!byStart.has(pair.key)) byStart.set(pair.key, new Map());
+    byStart.get(pair.key)!.set(pair.place.id, minutes[i]);
+  });
+  const travel: TravelMatrix = {};
+  for (const place of picked) {
+    travel[place.id] = {};
+    for (const p of people) travel[place.id][p.id] = byStart.get(startOfPerson.get(p.id)!)?.get(place.id) ?? null;
+  }
+
+  // 2차: 후보에 이동 항목까지 넣어 최종 순위를 낸다.
+  const result = scorePlaces({ ...base, places: picked, travel });
+  const top: Scored[] = result.ranked.slice(0, TOP_N);
+
+  // recommendations 는 그룹원 모두가 읽는다. 사람별 이동시간·출발지는 넣지 않고, 가장 오래 걸리는 사람의 시간만 남긴다.
+  const { data: saved, error } = await db
+    .from("recommendations")
+    .insert({
+      request_id: request.id,
+      input: {
+        group_type: base.groupType,
+        budget_band: base.budgetBand,
+        purpose: base.purpose,
+        participants: people.length,
+        candidates: placeInfos.length,
+      },
+      result: {
+        places: top,
+        meta: { weights: result.weights, used: result.used, excluded: result.excluded, travel_used: result.used.includes("D") },
+      },
+    })
+    .select("id")
+    .single();
+  if (error || !saved) throw new Error("추천을 저장하지 못했어요");
+  return saved.id as string;
+}

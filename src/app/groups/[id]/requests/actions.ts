@@ -5,6 +5,7 @@ import { isUuid, parseConditionForm, parseRequestForm } from "@/lib/outings";
 import type { PublicMember } from "@/lib/groups";
 import { searchStations } from "@/lib/kakao-local";
 import type { Region } from "@/lib/regions";
+import { runRecommendation } from "@/lib/recommend-run";
 import { createClient } from "@/lib/supabase/server";
 
 export interface RequestFormState {
@@ -106,5 +107,32 @@ export async function saveCondition(_prev: RequestFormState, form: FormData): Pr
     return { errors: { form: `저장하지 못했어요. ${GENERIC}` }, values };
   }
 
+  // 마지막 사람이 입력을 마쳤으면 바로 추천한다. 실패해도 조건 저장은 그대로이고, 화면에서 다시 시도할 수 있다.
+  const { data: rows } = await supabase.from("request_participants").select("submitted_at").eq("request_id", requestId);
+  if (rows && rows.length > 0 && rows.every((r) => r.submitted_at)) {
+    await runRecommendation(requestId);
+  }
+
+  redirect(here);
+}
+
+/** 추천을 (다시) 계산한다. 요청의 참여자만 할 수 있다. */
+export async function retryRecommendation(requestId: string, groupId: string): Promise<void> {
+  if (!isUuid(requestId) || !isUuid(groupId)) return;
+  const here = `/groups/${groupId}/requests/${requestId}`;
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) redirect(`/login?next=${encodeURIComponent(here)}`);
+
+  const { data: me } = await supabase
+    .from("request_participants")
+    .select("user_id")
+    .eq("request_id", requestId)
+    .eq("user_id", userData.user.id)
+    .maybeSingle();
+  const { data: request } = await supabase.from("outing_requests").select("status").eq("id", requestId).maybeSingle();
+  if (!me || !request) redirect(here);
+
+  await runRecommendation(requestId, { force: request.status === "recommended" });
   redirect(here);
 }
