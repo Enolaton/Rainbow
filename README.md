@@ -50,7 +50,7 @@ npm run dev                         # http://localhost:3000
 - 마이그레이션은 파일명 순서대로 적용한다: `…000_init_schema` → `…100_seed_places` → `…200_snapshot_retention` → `…300_group_purposes` → `…400_group_member_preferences`.
 - `places` 시드(121곳)는 `supabase/migrations/20261204000100_seed_places.sql` 이다. 출처는 citydata 페이지의 「서울시 주요 121장소 목록.xlsx」. 자치구·좌표는 목록에 없어 「영역.zip」으로 별도 마이그레이션에서 채운다.
 
-- 마이그레이션은 위 목록 뒤로 `20261206000000_place_areas` → `…100_outing_requests` → `…200_travel_tolerance` → `…300_request_redesign` 순서로 이어진다.
+- 마이그레이션은 위 목록 뒤로 `20261206000000_place_areas` → `…100_outing_requests` → `…200_travel_tolerance` → `…300_request_redesign` → `…400_outing_items` 순서로 이어진다.
 - 출발 지역 선택용 행정동 목록(`src/lib/data/dongs.json`, 약 3,560곳)은 `scripts/build-dongs.mjs` 가 만든다. 받는 파일(`ver20261001`)과 사용법은 스크립트 머리말에 있다. 경계 전체가 아니라 동마다 대표점(소수점 3자리)만 쓴다.
   - **출처 표시(CC BY 4.0, 공공누리 제1유형):** 본 데이터는 통계청 통계지리정보서비스(SGIS, https://sgis.kostat.go.kr)에서 공공누리 제1유형(출처표시)으로 개방한 행정동 경계를 vuski/admdongkor(https://github.com/vuski/admdongkor)가 가공해 CC BY 4.0(https://creativecommons.org/licenses/by/4.0/deed.ko)으로 배포한 것이며, 무지개는 여기서 동마다 대표 좌표만 추출해 사용했다. 같은 문구를 동네 선택 화면에도 둔다(`DONG_ATTRIBUTION`).
   - 원저장소는 일부 지역 경계가 실제와 다를 수 있고 경계가 중요한 용도는 이용자가 직접 확인하라고 안내한다. 우리는 경계가 아니라 대표점만 쓴다.
