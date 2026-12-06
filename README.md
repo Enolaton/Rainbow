@@ -24,7 +24,7 @@ Next.js(App Router) + TypeScript + Tailwind, 배포는 Vercel, 백엔드는 Supa
 
 ```powershell
 npm install
-Copy-Item .env.example .env.local   # 그다음 .env.local 에 Supabase 값과 KAKAO_REST_API_KEY 입력
+Copy-Item .env.example .env.local   # 그다음 .env.local 에 Supabase 값, SUPABASE_SERVICE_ROLE_KEY(추천 계산용), KAKAO_REST_API_KEY 입력
 npm run dev                         # http://localhost:3000
 ```
 
