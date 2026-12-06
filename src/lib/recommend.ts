@@ -328,7 +328,7 @@ export function scorePlaces(input: EngineInput): EngineResult {
       category: place.category,
       score: round2(score),
       parts,
-      reasons: explain(place, r, parts, weights, used, maxMinutes.get(place.id) ?? null, budgetBand),
+      reasons: explain(place, r, parts, weights, used, maxMinutes.get(place.id) ?? null, budgetBand, people.length),
       congest_lvl: place.congest_lvl,
       max_minutes: maxMinutes.get(place.id) ?? null,
     };
@@ -355,12 +355,13 @@ function explain(
   used: PartKey[],
   maxMinutes: number | null,
   budgetBand: number,
+  headcount: number,
 ): string[] {
   const lines: Record<PartKey, string | null> = {
     C: raw.C === null ? null : `지금 혼잡도는 ‘${place.congest_lvl}’이에요.`,
     A: raw.A === null ? null : "참여자 연령대의 소비 비중이 높은 곳이에요.",
     P: "취향과 오늘의 기분에 잘 맞아요.",
-    D: maxMinutes === null ? null : `가장 오래 걸리는 사람도 약 ${maxMinutes}분이에요.`,
+    D: maxMinutes === null ? null : headcount > 1 ? `가장 오래 걸리는 사람도 약 ${maxMinutes}분이에요.` : `이동은 약 ${maxMinutes}분이에요.`,
     W: isOutdoor(place) ? "야외 장소인데 날씨가 괜찮아요." : "실내 중심이라 날씨 영향이 적어요.",
     B: raw.B === null ? null : `1인 평균 결제가 예산(${BUDGET_CAP[budgetBand].toLocaleString("ko-KR")}원 이하) 안에 있어요.`,
   };

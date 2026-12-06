@@ -22,7 +22,7 @@ interface VoteInfo {
   onVote: (choice: number) => (() => Promise<void>) | undefined;
 }
 
-function RecommendationCards({ result, votes }: { result: RecommendationResult; votes?: VoteInfo }) {
+function RecommendationCards({ result, votes, headcount }: { result: RecommendationResult; votes?: VoteInfo; headcount: number }) {
   if (result.places.length === 0) {
     return <p className="text-sm text-zinc-500">모두의 조건에 맞는 곳을 찾지 못했어요. 날씨나 이동 허용도 때문에 후보가 모두 빠졌을 수 있어요.</p>;
   }
@@ -50,7 +50,7 @@ function RecommendationCards({ result, votes }: { result: RecommendationResult; 
           )}
           <p className="mt-0.5 text-xs text-zinc-500">
             {p.category ?? "장소"}
-            {p.max_minutes !== null ? ` · 가장 먼 사람 약 ${p.max_minutes}분` : ""}
+            {p.max_minutes !== null ? ` · ${headcount > 1 ? "가장 먼 사람 " : ""}약 ${p.max_minutes}분` : ""}
           </p>
           {p.reasons.length > 0 && (
             <ul className="mt-2 list-disc pl-5 text-sm">
@@ -210,6 +210,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
         <section className="w-full text-left">
           <h2 className="mb-2 text-sm font-medium">추천 장소</h2>
           <RecommendationCards
+            headcount={rows.length}
             result={rec.result as RecommendationResult}
             votes={{
               counts,
