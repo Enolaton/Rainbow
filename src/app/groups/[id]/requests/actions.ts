@@ -188,14 +188,14 @@ export async function confirmOutingAction(_prev: ConfirmState, form: FormData): 
   const { data: request } = await supabase.from("outing_requests").select("meals").eq("id", requestId).maybeSingle();
   if (!request) return { error: "요청을 찾을 수 없어요." };
 
-  const { data: places } = await supabase.from("places").select("id, name, lat, lng");
+  const { data: places } = await supabase.from("places").select("id, area_nm, lat, lng");
   const byId = new Map((places ?? []).map((p) => [p.id, p]));
   const allowed = ["lunch", "dinner", "cafe", "drink"].filter((k) => (request.meals as string[]).includes(k)) as ItemKind[];
   const parsed = parseItems(
     form.get("items"),
     (id) => {
       const p = byId.get(id);
-      return p && p.lat !== null && p.lng !== null ? { name: p.name, lat: p.lat, lng: p.lng } : null;
+      return p && p.lat !== null && p.lng !== null ? { name: p.area_nm, lat: p.lat, lng: p.lng } : null;
     },
     allowed,
   );
