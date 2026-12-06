@@ -1,0 +1,192 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  affinity,
+  ageBandOf,
+  budgetScore,
+  congestionScore,
+  scorePlaces,
+  shortlist,
+  ticketOf,
+  weatherBlocked,
+  weatherScore,
+  WEIGHTS,
+  type EngineInput,
+  type PlaceInfo,
+  type Person,
+} from "./recommend.ts";
+
+function place(over: Partial<PlaceInfo> & { id: number }): PlaceInfo {
+  return {
+    name: `장소${over.id}`,
+    category: "발달상권",
+    tags: [],
+    congest_lvl: "보통",
+    cmrcl_age_rate: { "10": 5, "20": 30, "30": 30, "40": 20, "50": 10, "60": 5 },
+    cmrcl_by_category: [
+      { cnt: 50, lrg: "음식·음료", mid: "한식" },
+      { cnt: 30, lrg: "음식·음료", mid: "제과/커피/패스트푸드" },
+      { cnt: 20, lrg: "유통", mid: "할인점/슈퍼마켓" },
+    ],
+    pay_cnt: 100,
+    pay_amt_min: 3_000_000,
+    pay_amt_max: 3_400_000,
+    temp: 18,
+    precipitation: 0,
+    precpt_type: "없음",
+    pm10: 30,
+    pm25: 15,
+    air_idx: "좋음",
+    weather_alerts: [],
+    ...over,
+  };
+}
+
+function person(over: Partial<Person> & { id: string }): Person {
+  return { age_band: "30", likes: [], dislikes: [], mood: "calm", tolerance: "normal", ...over };
+}
+
+const base = (places: PlaceInfo[], people: Person[], extra: Partial<EngineInput> = {}): EngineInput => ({
+  groupType: "friends",
+  budgetBand: 2,
+  purpose: "both",
+  people,
+  places,
+  ...extra,
+});
+
+test("가중치는 유형마다 합이 1이다", () => {
+  for (const w of Object.values(WEIGHTS)) {
+    assert.ok(Math.abs(Object.values(w).reduce((a, b) => a + b, 0) - 1) < 1e-9);
+  }
+});
+
+test("혼잡도: 여유 1, 붐빔 0, 모르면 null", () => {
+  assert.equal(congestionScore("여유"), 1);
+  assert.equal(congestionScore("붐빔"), 0);
+  assert.ok(Math.abs((congestionScore("보통") as number) - 2 / 3) < 1e-9);
+  assert.equal(congestionScore(null), null);
+  assert.equal(congestionScore("???"), null);
+});
+
+test("연령대는 10년 단위이고 10~60 사이로 묶는다", () => {
+  assert.equal(ageBandOf(1996, 2026), "30");
+  assert.equal(ageBandOf(2015, 2026), "10");
+  assert.equal(ageBandOf(1940, 2026), "60");
+});
+
+test("취향 어울림: 공원·카페·맛집", () => {
+  const park = place({ id: 1, category: "공원", tags: ["공원"], cmrcl_by_category: null });
+  assert.equal(affinity("공원·산책", park), 1);
+  assert.equal(affinity("카페", park), 0.3); // 결제 정보가 없으면 낮은 기본값
+  const street = place({ id: 2 });
+  assert.equal(affinity("공원·산책", street), 0.2);
+  assert.ok(affinity("카페", street) > 0.9); // 커피 비중 30% / 20%
+  assert.equal(affinity("맛집", street), 0.8 / 0.5 > 1 ? 1 : 0.8 / 0.5);
+});
+
+test("날씨: 비 오면 야외만 제외하고, 실내 중심은 그대로 둔다", () => {
+  const rainyPark = place({ id: 1, category: "공원", precpt_type: "비" });
+  const rainyStreet = place({ id: 2, precpt_type: "비" });
+  assert.equal(weatherBlocked(rainyPark), "비·눈이 와요");
+  assert.equal(weatherBlocked(rainyStreet), null);
+  assert.equal(weatherBlocked(place({ id: 3, category: "공원", pm10: 120 })), "미세먼지가 나빠요");
+  assert.equal(weatherBlocked(place({ id: 4, category: "공원", weather_alerts: [{}] })), "기상특보가 있어요");
+  assert.equal(weatherScore(place({ id: 5 })), 0.8);
+  assert.equal(weatherScore(place({ id: 6, category: "공원", temp: 18 })), 1);
+  assert.equal(weatherScore(place({ id: 7, category: "공원", temp: -3 })), 0);
+});
+
+test("예산: 결제 1건당 평균이 상한 안이면 1, 넘으면 줄고, 정보가 없으면 null", () => {
+  const p = place({ id: 1 }); // (3.0M+3.4M)/2/100 = 32,000원
+  assert.equal(ticketOf(p), 32000);
+  assert.equal(budgetScore(p, 2), 1);
+  assert.ok((budgetScore(p, 1) as number) < 1);
+  assert.equal(budgetScore(place({ id: 2, pay_cnt: null }), 2), null);
+});
+
+test("비선호가 뚜렷한 장소는 한 명만 싫어해도 제외한다", () => {
+  const park = place({ id: 1, category: "공원", tags: ["공원"] });
+  const street = place({ id: 2 });
+  const r = scorePlaces(base([park, street], [person({ id: "a" }), person({ id: "b", dislikes: ["공원·산책"] })]));
+  assert.deepEqual(r.ranked.map((x) => x.place_id), [2]);
+  assert.equal(r.excluded.dislike, 1);
+});
+
+test("비 오는 날 야외 장소는 후보에서 빠진다", () => {
+  const park = place({ id: 1, category: "공원", precpt_type: "눈" });
+  const r = scorePlaces(base([park, place({ id: 2 })], [person({ id: "a" })]));
+  assert.deepEqual(r.ranked.map((x) => x.place_id), [2]);
+  assert.equal(r.excluded.weather, 1);
+});
+
+test("좋아하는 것이 맞는 장소가 위로 온다", () => {
+  const cafeStreet = place({
+    id: 1,
+    cmrcl_by_category: [{ cnt: 90, lrg: "음식·음료", mid: "제과/커피/패스트푸드" }, { cnt: 10, lrg: "유통" }],
+  });
+  const shopStreet = place({
+    id: 2,
+    cmrcl_by_category: [{ cnt: 10, lrg: "음식·음료", mid: "한식" }, { cnt: 90, lrg: "유통" }],
+  });
+  const r = scorePlaces(base([shopStreet, cafeStreet], [person({ id: "a", likes: ["카페"] })]));
+  assert.equal(r.ranked[0].place_id, 1);
+  assert.ok(r.ranked[0].score > r.ranked[1].score);
+});
+
+test("이동: '적게 움직임'의 허용 시간을 넘는 장소는 빠지고, 상관없음은 감점이 없다", () => {
+  const near = place({ id: 1 });
+  const far = place({ id: 2 });
+  const people = [person({ id: "a", tolerance: "little" }), person({ id: "b", tolerance: "any" })];
+  const travel = { 1: { a: 20, b: 120 }, 2: { a: 45, b: 10 } };
+  const r = scorePlaces(base([near, far], people, { travel }));
+  assert.deepEqual(r.ranked.map((x) => x.place_id), [1]);
+  assert.equal(r.excluded.travel, 1);
+  assert.equal(r.ranked[0].parts.D, 1); // b 는 120분이어도 감점 없음
+  assert.equal(r.ranked[0].max_minutes, 120);
+  assert.ok(r.used.includes("D"));
+});
+
+test("이동: 보통은 60분을 넘는 만큼 점수가 깎인다", () => {
+  const a = place({ id: 1 });
+  const b = place({ id: 2 });
+  const people = [person({ id: "p", tolerance: "normal" })];
+  const r = scorePlaces(base([a, b], people, { travel: { 1: { p: 30 }, 2: { p: 90 } } }));
+  assert.equal(r.ranked[0].place_id, 1);
+  assert.equal(r.ranked.find((x) => x.place_id === 2)?.parts.D, 0.5);
+});
+
+test("이동 정보가 일부 장소에만 있으면 이동 항목을 빼고 비교한다", () => {
+  const people = [person({ id: "p" })];
+  const r = scorePlaces(base([place({ id: 1 }), place({ id: 2 })], people, { travel: { 1: { p: 20 }, 2: { p: null } } }));
+  assert.ok(!r.used.includes("D"));
+  assert.ok(r.ranked.every((x) => x.parts.D === undefined && x.max_minutes === null || x.place_id === 1));
+});
+
+test("정보가 없는 항목은 중립 0.5 로 두고, 점수는 0~1 이다", () => {
+  const sparse = place({ id: 1, congest_lvl: null, cmrcl_age_rate: null, pay_cnt: null, cmrcl_by_category: null });
+  const r = scorePlaces(base([sparse], [person({ id: "a" })]));
+  const s = r.ranked[0];
+  assert.equal(s.parts.C, 0.5);
+  assert.equal(s.parts.A, 0.5);
+  assert.equal(s.parts.B, 0.5);
+  assert.ok(s.score >= 0 && s.score <= 1);
+});
+
+test("점수가 같으면 장소 번호 순이고, 추천 근거는 점수가 높은 항목에서 최대 3개", () => {
+  const r = scorePlaces(base([place({ id: 9 }), place({ id: 3 })], [person({ id: "a" })]));
+  assert.deepEqual(r.ranked.map((x) => x.place_id), [3, 9]);
+  assert.ok(r.ranked[0].reasons.length <= 3);
+});
+
+test("shortlist: 이동을 뺀 점수 상위 k곳만 고른다", () => {
+  const places = [1, 2, 3, 4].map((id) => place({ id, congest_lvl: id === 4 ? "붐빔" : "여유" }));
+  const picked = shortlist(base(places, [person({ id: "a" })]), 2);
+  assert.equal(picked.length, 2);
+  assert.ok(!picked.some((p) => p.id === 4));
+});
+
+test("후보가 없으면 빈 결과", () => {
+  const r = scorePlaces(base([], [person({ id: "a" })]));
+  assert.deepEqual(r.ranked, []);
+});

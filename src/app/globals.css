@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+:root {
+  --background: #ffffff;
+  --foreground: #171717;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0a0a0a;
+    --foreground: #ededed;
+  }
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+/* 버튼·버튼처럼 생긴 링크·선택 칩을 누를 때 반응이 보이게 한다. */
+button,
+a[class*="rounded-lg"],
+label[class*="cursor-pointer"] {
+  transition:
+    transform 80ms ease,
+    opacity 120ms ease,
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+button:not(:disabled),
+a[class*="rounded-lg"] {
+  cursor: pointer;
+}
+
+button:not(:disabled):hover,
+a[class*="rounded-lg"]:hover {
+  opacity: 0.85;
+}
+
+button:not(:disabled):active,
+a[class*="rounded-lg"]:active,
+label[class*="cursor-pointer"]:active {
+  transform: scale(0.97);
+}
+
+/* 처리 중(전송 중)인 버튼은 눌러도 반응하지 않음을 보여 준다. */
+button:disabled {
+  cursor: progress;
+}
+
+/* 키보드로 이동할 때도 현재 위치가 보이게 한다. */
+button:focus-visible,
+a[class*="rounded-lg"]:focus-visible,
+label[class*="cursor-pointer"]:has(:focus-visible) {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  a[class*="rounded-lg"],
+  label[class*="cursor-pointer"] {
+    transition: none;
+  }
+  button:not(:disabled):active,
+  a[class*="rounded-lg"]:active,
+  label[class*="cursor-pointer"]:active {
+    transform: none;
+  }
+}

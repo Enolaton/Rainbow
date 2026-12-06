@@ -14,7 +14,7 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
+/lib/
 lib64/
 parts/
 sdist/
@@ -224,3 +224,17 @@ __marimo__/
 
 # Rainbow: 공공데이터 원본 응답 (로컬 검증용)
 data/raw/
+
+# Rainbow: Next.js
+/.next/
+/out/
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+/node_modules
+
+# 로컬 환경변수 / Supabase CLI 임시 파일
+.env.local
+.env.*.local
+/supabase/.temp/
+/supabase/.branches/
