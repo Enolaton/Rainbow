@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 // 로그인 없이 볼 수 있는 경로. 그 밖의 경로는 로그인 페이지로 보낸다.
 // /r 은 공유 링크(추천 결과 공개 보기, 기획안·DB의 /r/[id])용으로 미리 열어 둔다.
-const PUBLIC_PREFIXES = ["/login", "/auth", "/r/"];
+const PUBLIC_PREFIXES = ["/login", "/auth", "/privacy", "/r/"];
 
 function isPublic(pathname: string): boolean {
   return pathname === "/" || PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(p.endsWith("/") ? p : `${p}/`));

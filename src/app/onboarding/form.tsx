@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState } from "react";
 import { BUDGET_BANDS, GENDERS, INTERESTS, TRANSPORTS } from "@/lib/profile";
 import { saveProfile, updateProfile, type OnboardingState } from "./actions";
@@ -107,7 +108,7 @@ export function OnboardingForm({
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" name="consent" required defaultChecked={str("consent") === "on"} className="mt-1" />
           <span>
-            개인정보 수집·이용에 동의합니다 (필수). 입력한 정보는 추천 계산에만 쓰고, 출발지는 본인에게만 보여요.
+            <Link href="/privacy" target="_blank" className="underline">개인정보 수집·이용</Link>에 동의합니다 (필수). 입력한 정보는 추천 계산에만 쓰고, 출발지는 본인에게만 보여요.
           </span>
         </label>
         {err("consent")}
