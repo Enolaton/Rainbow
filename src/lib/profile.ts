@@ -64,7 +64,7 @@ function optionalOf<T extends string>(v: string, allowed: readonly T[]): T | nul
   return (allowed as readonly string[]).includes(v) ? (v as T) : undefined;
 }
 
-export function parseProfileForm(form: FormData, now: Date = new Date()): ParseResult {
+export function parseProfileForm(form: FormData, now: Date = new Date(), opts: { requireConsent?: boolean } = {}): ParseResult {
   const errors: Record<string, string> = {};
 
   const nickname = text(form.get("nickname"));
@@ -108,7 +108,7 @@ export function parseProfileForm(form: FormData, now: Date = new Date()): ParseR
     return v === "" ? null : v.slice(0, 30);
   };
 
-  if (form.get("consent") !== "on") errors.consent = "개인정보 수집·이용에 동의해 주세요.";
+  if ((opts.requireConsent ?? true) && form.get("consent") !== "on") errors.consent = "개인정보 수집·이용에 동의해 주세요.";
 
   if (Object.keys(errors).length > 0) return { ok: false, errors };
   return {

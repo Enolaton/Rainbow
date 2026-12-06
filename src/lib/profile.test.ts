@@ -81,3 +81,9 @@ test("safeNextPath: 내부 경로만 허용", () => {
     assert.equal(safeNextPath(bad), "/", String(bad));
   }
 });
+
+test("내 정보 수정에서는 동의 없이도 통과한다", () => {
+  const noConsent = { nickname: "무지개", birth_year: "1999" };
+  assert.equal(parseProfileForm(form(noConsent), NOW).ok, false);
+  assert.equal(parseProfileForm(form(noConsent), NOW, { requireConsent: false }).ok, true);
+});

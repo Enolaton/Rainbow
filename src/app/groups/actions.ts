@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { normalizeInviteCode, parseGroupForm, parsePreferenceChoice, preferenceArgs } from "@/lib/groups";
+import { isUuid } from "@/lib/outings";
 import { createClient } from "@/lib/supabase/server";
 
 export interface GroupFormState {
@@ -90,4 +91,15 @@ export async function enterInviteCode(_prev: CodeState, form: FormData): Promise
   const code = normalizeInviteCode(value);
   if (!code) return { error: "초대 코드를 입력해 주세요. 영문 대문자와 숫자만 쓸 수 있어요.", code: value };
   redirect(`/join/${code}`);
+}
+
+/** 그룹 나가기. 그룹장이면 DB 함수가 다른 멤버에게 넘긴다. */
+export async function leaveGroup(groupId: string): Promise<void> {
+  if (!isUuid(groupId)) redirect("/groups");
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) redirect(`/login?next=${encodeURIComponent(`/groups/${groupId}`)}`);
+  const { error } = await supabase.rpc("leave_group", { p_group_id: groupId });
+  if (error && error.code !== "P0002") console.error("leave_group failed:", error.code);
+  redirect("/groups");
 }
