@@ -1,81 +1,86 @@
 # 무지개 (moojigae)
 
-서로 다른 성향의 사람들이 모여 하나의 그룹을 이루고, 서울시 실시간 공공데이터(날씨·혼잡도·카드 결제)를 근거로 오늘 갈 곳을 추천받는 서비스.
+**각자 다른 취향과 출발지를 한 번에 맞춰, 오늘 같이 갈 곳을 골라 주는 서비스입니다.**
 
-기획안: https://claude.ai/artifact/FbrSxA8Vvuw6xRo5UFxRAr
+친구, 가족, 연인과 약속을 잡을 때 "어디서 볼까?"에서 늘 시간이 걸리죠. 무지개는 모임 사람들의 조건을 모아서 서울의 실시간 상황(날씨, 붐비는 정도)에 맞는 장소를 추천하고, 왜 그곳인지 이유까지 보여 줍니다.
 
-## citydata 검증 스크립트
+👉 **https://moojigae.vercel.app**
 
-서울시 실시간 도시데이터 API가 장소별로 혼잡도·날씨·결제·문화행사 필드를 실제로 채워 주는지 확인한다. Node.js 18 이상, 추가 패키지 없음.
+## 이런 점이 좋아요
 
-```powershell
-Copy-Item .env.example .env   # 그다음 .env 에 SEOUL_API_KEY 입력
-node scripts/check-citydata.mjs                          # 기본 장소 4곳
-node scripts/check-citydata.mjs 강남역 "홍대 관광특구"       # 장소 지정 (장소명 또는 POI 코드)
-node scripts/check-citydata.mjs --sample                 # 키 발급 전 동작 확인 (항상 같은 예시 장소가 옴)
-```
+- **모두의 조건을 한 번에**: 1~8명의 출발지, 연령대, 취향, 기분, 예산을 함께 따져요.
+- **지금 서울 상황 반영**: 서울시 실시간 데이터로 날씨와 붐비는 정도를 확인해요. 사람이 너무 몰리는 곳, 비 오는 날 야외 장소는 피해요.
+- **이유를 알려 줘요**: 점수만 던지지 않고 "이동은 약 N분이에요", "한산한 편이에요"처럼 추천 이유를 보여 줘요.
+- **같이 정해요**: 추천 3곳에 투표하고, 정해지면 식사·카페·술자리까지 하루 일정으로 묶을 수 있어요.
 
-- 원본 XML: `data/raw/citydata/` (커밋 제외)
-- 요약표: `data/citydata-check.md`
+## 사용 방법
 
-## 웹 앱 (Next.js)
+### 1. 시작하기
 
-Next.js(App Router) + TypeScript + Tailwind, 배포는 Vercel, 백엔드는 Supabase.
+사이트에 접속해 **카카오, 구글, 이메일** 중 하나로 로그인합니다. 처음이면 닉네임, 연령대, 좋아하는 것·싫어하는 것을 입력해요. 이 정보는 추천에만 쓰이고, 언제든 **내 정보**에서 고칠 수 있어요.
 
-```powershell
-npm install
-Copy-Item .env.example .env.local   # 그다음 .env.local 에 Supabase 값, SUPABASE_SERVICE_ROLE_KEY(추천 계산용), KAKAO_REST_API_KEY 입력
-npm run dev                         # http://localhost:3000
-```
+### 2. 모임(그룹) 만들기
 
-- `src/lib/supabase/client.ts`: 브라우저용 Supabase 클라이언트
-- `src/lib/supabase/server.ts`: 서버 컴포넌트·Route Handler용 Supabase 클라이언트
+목적에 맞는 모임을 만드세요.
 
-브랜치 구조: `main` ← `dev` ← `feature/*`. 기능 브랜치의 PR은 `dev`를 대상으로 연다.
+| 목적 | 인원 | 이런 때 |
+| --- | --- | --- |
+| 혼자 | 1명 | 나만의 시간 |
+| 가족 | 최대 8명 | 가족 나들이 |
+| 친구 | 최대 8명 | 친구들 약속 |
+| 데이트 | 2명 | 둘만의 시간 |
 
-## 데이터베이스 (Supabase)
+만들면 **초대 코드**가 생겨요. 함께 갈 사람에게 코드를 보내면 그 코드로 참여할 수 있어요. 모임 안에서만 다른 취향을 쓰고 싶다면 참여할 때 따로 정할 수 있어요.
 
-스키마는 `supabase/migrations/` 의 SQL 로 관리한다. 새 Supabase 프로젝트의 SQL Editor 에 순서대로 실행하거나, Supabase CLI 를 쓰면 `supabase db push` 로 적용한다.
+### 3. 나들이 요청 만들기
 
-| 구분 | 테이블 |
-| --- | --- |
-| 공공데이터 수집 (쓰기는 service role 만) | `places`, `snapshots`, `latest_snapshots`(view), `events` |
-| 서비스 | `profiles`, `groups`, `group_members`, `outing_requests`, `request_participants`, `request_inputs`, `recommendations`, `votes` |
+모임에서 **나들이 요청**을 만들어요. 날짜, 1인 예산, 모임 목적, 식사 구성(끼니)을 고르고, 이번에 함께 가는 사람을 선택합니다. 그다음 참여자가 각자 자기 조건을 넣어요.
 
-- 그룹 참여는 `join_group(code, likes, dislikes)` RPC 로만 한다(정원 검사 포함). 취향 두 값이 null 이면 저장된 성향을, 값이 있으면 이 그룹에서만 쓸 성향을 쓴다. 그룹별 성향은 `set_member_preferences(group_id, likes, dislikes)` 로 바꾼다.
-- 그룹원에게는 `group_members_public(group_id)` 로 닉네임·연령대·취향(그룹별 성향이 있으면 그것)만 보인다.
-- 그룹 목적은 `solo`(정원 1명), `family`, `friends`, `date` 네 가지다.
-- 출발지(`request_inputs`)는 본인에게만 보인다. 추천 계산은 서버(service role)에서 한다.
-- 공유 링크는 `get_shared_recommendation(id)` 로 추천 결과(`result`)만 공개한다.
-- 마이그레이션은 파일명 순서대로 적용한다: `…000_init_schema` → `…100_seed_places` → `…200_snapshot_retention` → `…300_group_purposes` → `…400_group_member_preferences`.
-- `places` 시드(121곳)는 `supabase/migrations/20261204000100_seed_places.sql` 이다. 출처는 citydata 페이지의 「서울시 주요 121장소 목록.xlsx」. 자치구·좌표는 목록에 없어 「영역.zip」으로 별도 마이그레이션에서 채운다.
+- 출발 지역: 동네를 고르거나 가까운 지하철역을 검색해요.
+- 오늘의 기분
+- 오늘 이동은 얼마나 괜찮은지
 
-- 마이그레이션은 위 목록 뒤로 `20261206000000_place_areas` → `…100_outing_requests` → `…200_travel_tolerance` → `…300_request_redesign` → `…400_outing_items` 순서로 이어진다.
-- 출발 지역 선택용 행정동 목록(`src/lib/data/dongs.json`, 약 3,560곳)은 `scripts/build-dongs.mjs` 가 만든다. 받는 파일(`ver20261001`)과 사용법은 스크립트 머리말에 있다. 경계 전체가 아니라 동마다 대표점(소수점 3자리)만 쓴다.
-  - **출처 표시(CC BY 4.0, 공공누리 제1유형):** 본 데이터는 통계청 통계지리정보서비스(SGIS, https://sgis.kostat.go.kr)에서 공공누리 제1유형(출처표시)으로 개방한 행정동 경계를 vuski/admdongkor(https://github.com/vuski/admdongkor)가 가공해 CC BY 4.0(https://creativecommons.org/licenses/by/4.0/deed.ko)으로 배포한 것이며, 무지개는 여기서 동마다 대표 좌표만 추출해 사용했다. 같은 문구를 동네 선택 화면에도 둔다(`DONG_ATTRIBUTION`).
-  - 원저장소는 일부 지역 경계가 실제와 다를 수 있고 경계가 중요한 용도는 이용자가 직접 확인하라고 안내한다. 우리는 경계가 아니라 대표점만 쓴다.
+다른 사람이 어디서 출발하는지는 서로 보이지 않아요. 자신의 조건은 본인만 볼 수 있습니다.
 
-## 데이터 수집 (Edge Function)
+### 4. 추천 받기
 
-`supabase/functions/collect-citydata/` 가 `places` 의 121곳을 돌며 citydata 를 호출하고, 혼잡도·날씨·결제 필드만 파싱해 `snapshots` 에 저장한다. 30분마다 pg_cron 이 호출하고, 3일이 지난 행은 매일 삭제한다.
+모든 참여자가 조건을 입력하면 자동으로 추천이 시작됩니다. 서울 주요 121곳 중에서 모두에게 잘 맞는 **상위 3곳**을 이유와 함께 보여 줘요. 계산이 실패하면 다시 시도할 수 있어요.
 
-| 파일 | 역할 |
-| --- | --- |
-| `parse.ts` | XML → `snapshots` 컬럼. 오류 코드는 `CityDataError` |
-| `collector.ts` | 호출·재시도·저장. 응답의 `AREA_CD` 가 요청과 다르면 저장하지 않는다 |
-| `index.ts` | Deno 진입점(인증, 환경 연결). 로직 없음 |
+### 5. 투표하고 일정 정하기
 
-```powershell
-npm test    # parse / collector 단위 테스트 (Node, 실제 응답을 줄인 fixture 사용)
-```
+추천된 곳 중 마음에 드는 곳에 투표하세요. 장소가 정해지면 요청을 만든 사람이 근처의 **식당·카페·술집**을 골라 그날의 일정을 만들 수 있어요. 모든 참여자가 일정을 볼 수 있습니다.
 
-배포 (Supabase CLI 필요):
+## 내 정보 관리
 
-```powershell
-supabase functions deploy collect-citydata --no-verify-jwt
-supabase secrets set SEOUL_API_KEY=<키> COLLECTOR_SECRET=<임의의 긴 문자열>
-```
+**내 정보** 화면에서 할 수 있어요.
 
-이후 `supabase/cron/collector.sql` 의 안내대로 SQL Editor 에서 스케줄을 건다. `--no-verify-jwt` 로 배포하므로 요청은 `x-collector-secret` 헤더로 인증한다. 수동 시험은 `?limit=3` 처럼 앞의 N곳만 수집할 수 있다.
+- 닉네임, 연령대, 취향 수정
+- 모임 나가기: 방장이 나가면 다른 멤버에게 방장이 넘어가요.
+- 회원 탈퇴: 탈퇴하면 계정과 입력한 정보가 삭제돼요.
 
-> `index.ts` 는 Deno 에서만 실행되어 로컬에서 시험하지 못했다. 배포 후 `?limit=3` 으로 먼저 확인할 것.
+## 자주 묻는 질문
+
+**혼자서도 쓸 수 있나요?**
+네. 목적을 "혼자"로 만들면 나 혼자의 조건으로 추천해요.
+
+**내 출발지를 다른 사람이 알 수 있나요?**
+아니요. 출발지는 본인에게만 보이고, 추천 결과에도 개인별 정보는 들어가지 않아요.
+
+**추천 장소는 어디까지인가요?**
+서울시가 실시간 데이터를 제공하는 주요 121곳이에요. 앞으로 늘려 갈 예정입니다.
+
+**이동 시간은 어떻게 계산하나요?**
+카카오의 대중교통 경로를 기준으로 해요. 경로를 구하지 못한 경우에는 이동 시간 없이 다른 조건으로 추천해요.
+
+**개인정보는 어떻게 쓰이나요?**
+[개인정보처리방침](https://moojigae.vercel.app/privacy)에서 항목, 보관 기간, 삭제 방법을 확인할 수 있어요.
+
+## 데이터 출처
+
+- 서울시 실시간 도시데이터(날씨, 혼잡도 등): 서울 열린데이터광장
+- 행정동 위치: 통계청 SGIS 행정동 경계를 [vuski/admdongkor](https://github.com/vuski/admdongkor)가 가공해 CC BY 4.0으로 배포한 자료
+- 이동 시간과 주변 장소 검색: 카카오 API
+
+## 개발하는 분께
+
+설치, 데이터베이스, 데이터 수집 등은 [개발 문서](docs/DEVELOPMENT.md)를 참고하세요.
