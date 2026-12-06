@@ -2,15 +2,24 @@
 
 import { useActionState } from "react";
 import { BUDGET_BANDS, GENDERS, INTERESTS, TRANSPORTS } from "@/lib/profile";
-import { saveProfile, type OnboardingState } from "./actions";
+import { saveProfile, updateProfile, type OnboardingState } from "./actions";
 
 const initial: OnboardingState = { errors: {}, values: {} };
 
 const field = "w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 dark:border-zinc-700";
 const label = "mb-1 block text-sm font-medium";
 
-export function OnboardingForm({ next }: { next: string }) {
-  const [state, action, pending] = useActionState(saveProfile, initial);
+/** 처음 입력(온보딩)과 내 정보 수정이 같은 입력칸을 쓴다. 수정에서는 동의 칸이 없고 저장된 값으로 채운다. */
+export function OnboardingForm({
+  next,
+  edit = false,
+  defaults = {},
+}: {
+  next: string;
+  edit?: boolean;
+  defaults?: OnboardingState["values"];
+}) {
+  const [state, action, pending] = useActionState(edit ? updateProfile : saveProfile, { ...initial, values: defaults });
   const { errors, values } = state;
   const str = (k: string) => (typeof values[k] === "string" ? (values[k] as string) : "");
   const arr = (k: string) => (Array.isArray(values[k]) ? (values[k] as string[]) : []);
@@ -93,6 +102,7 @@ export function OnboardingForm({ next }: { next: string }) {
         </fieldset>
       ))}
 
+      {!edit && (
       <div>
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" name="consent" required defaultChecked={str("consent") === "on"} className="mt-1" />
@@ -102,10 +112,11 @@ export function OnboardingForm({ next }: { next: string }) {
         </label>
         {err("consent")}
       </div>
+      )}
 
       {err("form")}
       <button type="submit" disabled={pending} className="rounded-lg bg-zinc-900 px-4 py-3 font-semibold text-white disabled:opacity-60 dark:bg-white dark:text-zinc-900">
-        {pending ? "저장 중…" : "시작하기"}
+        {pending ? "저장 중…" : edit ? "저장하기" : "시작하기"}
       </button>
     </form>
   );

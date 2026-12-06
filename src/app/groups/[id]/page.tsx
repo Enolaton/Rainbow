@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { leaveGroup } from "../actions";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { invitePath, purposeLabel, type PublicMember } from "@/lib/groups";
@@ -97,6 +98,11 @@ async function GroupDetail({ params }: { params: PageProps<"/groups/[id]">["para
           <p className="text-sm text-zinc-500">아직 나들이 요청이 없어요.</p>
         )}
       </section>
+
+      <form action={leaveGroup.bind(null, id)} className="w-full text-left">
+        <button type="submit" className="text-sm text-zinc-500 underline">그룹 나가기</button>
+        <p className="mt-1 text-xs text-zinc-500">그룹장이 나가면 가장 오래된 멤버에게 넘어가고, 마지막 멤버가 나가면 그룹이 사라져요.</p>
+      </form>
     </>
   );
 }

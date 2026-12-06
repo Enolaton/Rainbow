@@ -27,6 +27,7 @@ async function Actions() {
         <Link href="/groups/new" className={primaryButton}>그룹 만들기</Link>
         <Link href="/join" className={secondaryButton}>코드로 그룹 입장하기</Link>
         <Link href="/groups" className="text-sm text-zinc-500 underline">내 그룹 보기</Link>
+        <Link href="/profile" className="text-sm text-zinc-500 underline">내 정보</Link>
       </div>
       <form action={signOut}>
         <button type="submit" className="text-sm text-zinc-500 underline">로그아웃</button>
