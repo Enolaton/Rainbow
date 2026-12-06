@@ -2,20 +2,27 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import type { PublicMember } from "@/lib/groups";
-import { budgetLabel, isUuid, mealsLabel, moodLabel, purposeLabel } from "@/lib/outings";
+import { budgetLabel, isUuid, MEALS, mealsLabel, moodLabel, purposeLabel } from "@/lib/outings";
 import { PART_LABEL, type PartKey, type Scored } from "@/lib/recommend";
 import { createClient } from "@/lib/supabase/server";
 import { toleranceLabel } from "@/lib/travel";
 import { ConditionForm } from "./condition-form";
 import { RequestLive } from "./live";
-import { retryRecommendation } from "../actions";
+import { OutingBuilder } from "./outing-builder";
+import { retryRecommendation, voteAction } from "../actions";
 
 interface RecommendationResult {
   places: Scored[];
   meta?: { used?: PartKey[]; travel_used?: boolean };
 }
 
-function RecommendationCards({ result }: { result: RecommendationResult }) {
+interface VoteInfo {
+  counts: Map<number, number>;
+  mine: number | null;
+  onVote: (choice: number) => (() => Promise<void>) | undefined;
+}
+
+function RecommendationCards({ result, votes }: { result: RecommendationResult; votes?: VoteInfo }) {
   if (result.places.length === 0) {
     return <p className="text-sm text-zinc-500">모두의 조건에 맞는 곳을 찾지 못했어요. 날씨나 이동 허용도 때문에 후보가 모두 빠졌을 수 있어요.</p>;
   }
@@ -29,6 +36,18 @@ function RecommendationCards({ result }: { result: RecommendationResult }) {
             </span>
             <span className="text-sm text-zinc-500">{Math.round(p.score * 100)}점</span>
           </div>
+          {votes && (
+            <div className="mt-1 flex items-center gap-2 text-xs text-zinc-500">
+              <span>{votes.counts.get(i + 1) ?? 0}표</span>
+              {votes.onVote(i + 1) && (
+                <form action={votes.onVote(i + 1)}>
+                  <button type="submit" className="rounded-md border border-zinc-300 px-2 py-1 dark:border-zinc-700">
+                    {votes.mine === i + 1 ? "내 투표 ✓" : "여기로 투표"}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
           <p className="mt-0.5 text-xs text-zinc-500">
             {p.category ?? "장소"}
             {p.max_minutes !== null ? ` · 가장 먼 사람 약 ${p.max_minutes}분` : ""}
@@ -73,7 +92,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   // 멤버가 아니면 RLS 때문에 행이 보이지 않는다.
   const { data: request } = await supabase
     .from("outing_requests")
-    .select("id, group_id, target_date, budget_band, purpose, meals, status")
+    .select("id, group_id, created_by, target_date, budget_band, purpose, meals, status")
     .eq("id", rid)
     .eq("group_id", id)
     .maybeSingle();
@@ -103,12 +122,27 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
       ? { data: null }
       : await supabase
           .from("recommendations")
-          .select("result")
+          .select("id, result")
           .eq("request_id", rid)
           .order("created_at", { ascending: false })
           .limit(1)
           .maybeSingle();
   const allDone = rows.length > 0 && done === rows.length;
+  const recResult = rec?.result as RecommendationResult | undefined;
+
+  const [{ data: voteRows }, { data: itemRows }] = await Promise.all([
+    rec ? supabase.from("votes").select("user_id, choice").eq("recommendation_id", rec.id) : Promise.resolve({ data: [] }),
+    request.status === "confirmed"
+      ? supabase.from("outing_items").select("position, kind, name, address, url").eq("request_id", rid).order("position")
+      : Promise.resolve({ data: [] }),
+  ]);
+  const counts = new Map<number, number>();
+  for (const v of voteRows ?? []) if (v.choice) counts.set(v.choice, (counts.get(v.choice) ?? 0) + 1);
+  const myVote = (voteRows ?? []).find((v) => v.user_id === myId)?.choice ?? null;
+  const canVote = Boolean(rec) && iAmParticipant && request.status === "recommended";
+  const isCreator = request.created_by === myId;
+  const mealOptions = MEALS.filter((m) => (request.meals as string[]).includes(m.value));
+  const leader = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? 1;
 
   const defaults = {
     start_label: myInput?.start_label ?? "",
@@ -175,7 +209,49 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
       {rec && (
         <section className="w-full text-left">
           <h2 className="mb-2 text-sm font-medium">추천 장소</h2>
-          <RecommendationCards result={rec.result as RecommendationResult} />
+          <RecommendationCards
+            result={rec.result as RecommendationResult}
+            votes={{
+              counts,
+              mine: myVote,
+              onVote: (choice) => (canVote ? voteAction.bind(null, rec.id, choice, id, rid) : undefined),
+            }}
+          />
+        </section>
+      )}
+
+      {request.status === "confirmed" && (itemRows ?? []).length > 0 && (
+        <section className="w-full text-left">
+          <h2 className="mb-2 text-sm font-medium">확정된 일정</h2>
+          <ol className="flex flex-col gap-2">
+            {(itemRows ?? []).map((it) => (
+              <li key={it.position} className="rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700">
+                <span className="text-xs text-zinc-500">
+                  {it.position}. {it.kind === "main" ? "갈 곳" : (MEALS.find((m) => m.value === it.kind)?.label ?? "")}
+                </span>
+                <p className="font-medium">{it.name}</p>
+                {it.address && <p className="text-xs text-zinc-500">{it.address}</p>}
+                {it.url && (
+                  <a href={it.url} target="_blank" rel="noopener noreferrer" className="text-xs underline">
+                    카카오맵에서 보기
+                  </a>
+                )}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      {isCreator && recResult && recResult.places.length > 0 && (request.status === "recommended" || request.status === "confirmed") && (
+        <section className="w-full text-left">
+          <h2 className="mb-2 text-sm font-medium">{request.status === "confirmed" ? "일정 다시 정하기" : "일정 확정하기"}</h2>
+          <OutingBuilder
+            groupId={id}
+            requestId={rid}
+            candidates={recResult.places.map((p) => ({ place_id: p.place_id, name: p.name }))}
+            defaultMainId={recResult.places[Math.min(leader, recResult.places.length) - 1].place_id}
+            meals={mealOptions.map((m) => ({ value: m.value, label: m.label }))}
+          />
         </section>
       )}
 
