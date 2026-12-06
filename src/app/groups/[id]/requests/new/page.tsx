@@ -14,14 +14,16 @@ async function NewRequestContent({ params }: { params: PageProps<"/groups/[id]/r
   const { data: userData } = await supabase.auth.getUser();
   if (!userData.user) redirect(`/login?next=${encodeURIComponent(`/groups/${id}/requests/new`)}`);
 
-  const { data: group } = await supabase.from("groups").select("id, name, max_members").eq("id", id).maybeSingle();
+  const [{ data: group }, { data }, { data: profile }] = await Promise.all([
+    supabase.from("groups").select("id, name").eq("id", id).maybeSingle(),
+    supabase.rpc("group_members_public", { p_group_id: id }),
+    supabase.from("profiles").select("budget_band").eq("id", userData.user.id).maybeSingle(),
+  ]);
   if (!group) notFound();
-  const { data } = await supabase.rpc("group_members_public", { p_group_id: id });
   const members = (data ?? []) as PublicMember[];
 
   // 날짜 계산은 요청 시점 값이라 쿠키를 읽은 뒤에 한다.
   const today = todayKst();
-  const maxGuests = Math.max(0, group.max_members - 1);
 
   return (
     <>
@@ -35,7 +37,7 @@ async function NewRequestContent({ params }: { params: PageProps<"/groups/[id]/r
         myId={userData.user.id}
         minDate={today}
         maxDate={addDays(today, MAX_DAYS_AHEAD)}
-        maxGuests={maxGuests}
+        defaultBudget={profile?.budget_band ? String(profile.budget_band) : ""}
       />
       <Link href={`/groups/${id}`} className="text-sm text-zinc-500 underline">그룹으로 돌아가기</Link>
     </>

@@ -2,8 +2,9 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import type { PublicMember } from "@/lib/groups";
-import { budgetLabel, isUuid, moodLabel } from "@/lib/outings";
+import { budgetLabel, isUuid, mealsLabel, moodLabel, purposeLabel } from "@/lib/outings";
 import { createClient } from "@/lib/supabase/server";
+import { toleranceLabel } from "@/lib/travel";
 import { ConditionForm } from "./condition-form";
 import { RequestLive } from "./live";
 
@@ -26,26 +27,23 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   // 멤버가 아니면 RLS 때문에 행이 보이지 않는다.
   const { data: request } = await supabase
     .from("outing_requests")
-    .select("id, group_id, target_date, guest_count, status")
+    .select("id, group_id, target_date, budget_band, purpose, meals, status")
     .eq("id", rid)
     .eq("group_id", id)
     .maybeSingle();
   if (!request) notFound();
 
-  const [{ data: participants }, { data: memberData }, { data: myInput }, { data: places }, { data: profile }] =
-    await Promise.all([
-      supabase.from("request_participants").select("user_id, submitted_at").eq("request_id", rid),
-      supabase.rpc("group_members_public", { p_group_id: id }),
-      // 출발지는 본인 행만 읽을 수 있다(RLS).
-      supabase
-        .from("request_inputs")
-        .select("start_place_id, available_from, available_to, mood, budget_band")
-        .eq("request_id", rid)
-        .eq("user_id", myId)
-        .maybeSingle(),
-      supabase.from("places").select("id, area_nm").not("lat", "is", null).order("area_nm"),
-      supabase.from("profiles").select("budget_band").eq("id", myId).maybeSingle(),
-    ]);
+  const [{ data: participants }, { data: memberData }, { data: myInput }] = await Promise.all([
+    supabase.from("request_participants").select("user_id, submitted_at").eq("request_id", rid),
+    supabase.rpc("group_members_public", { p_group_id: id }),
+    // 출발 지역은 본인 행만 읽을 수 있다(RLS).
+    supabase
+      .from("request_inputs")
+      .select("start_label, start_lat, start_lng, mood, travel_tolerance")
+      .eq("request_id", rid)
+      .eq("user_id", myId)
+      .maybeSingle(),
+  ]);
 
   const names = new Map(((memberData ?? []) as PublicMember[]).map((m) => [m.user_id, m.nickname]));
   const rows = participants ?? [];
@@ -53,13 +51,12 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   const iAmParticipant = rows.some((p) => p.user_id === myId);
   const collecting = request.status === "collecting";
 
-  const hhmm = (t: string | null | undefined, fallback: string) => (t ? t.slice(0, 5) : fallback);
   const defaults = {
-    start_place_id: myInput?.start_place_id ? String(myInput.start_place_id) : "",
-    available_from: hhmm(myInput?.available_from, "10:00"),
-    available_to: hhmm(myInput?.available_to, "20:00"),
+    start_label: myInput?.start_label ?? "",
+    start_lat: myInput?.start_lat != null ? String(myInput.start_lat) : "",
+    start_lng: myInput?.start_lng != null ? String(myInput.start_lng) : "",
     mood: myInput?.mood ?? "",
-    budget_band: String(myInput?.budget_band ?? profile?.budget_band ?? ""),
+    travel_tolerance: myInput?.travel_tolerance ?? "",
   };
 
   return (
@@ -69,7 +66,9 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
         <h1 className="text-2xl font-bold tracking-tight">{request.target_date}</h1>
         <p className="mt-1 text-sm text-zinc-500">
           {STATUS_LABEL[request.status] ?? request.status} · 입력 {done}/{rows.length}명
-          {request.guest_count > 0 ? ` · 비회원 동행 ${request.guest_count}명` : ""}
+        </p>
+        <p className="mt-1 text-xs text-zinc-500">
+          {purposeLabel(request.purpose)} · {mealsLabel(request.meals)} · 1인 {budgetLabel(request.budget_band)}
         </p>
       </div>
 
@@ -95,13 +94,12 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
           <h2 className="mb-2 text-sm font-medium">내 조건</h2>
           {myInput && (
             <p className="mb-3 text-xs text-zinc-500">
-              저장됨: {moodLabel(myInput.mood)} · {budgetLabel(myInput.budget_band)} · {defaults.available_from}~{defaults.available_to}
+              저장됨: {myInput.start_label} · {moodLabel(myInput.mood)} · 이동 {toleranceLabel(myInput.travel_tolerance)}
             </p>
           )}
           <ConditionForm
             groupId={id}
             requestId={rid}
-            places={(places ?? []).map((p) => ({ id: p.id, name: p.area_nm }))}
             defaults={defaults}
             saved={Boolean(myInput)}
           />
