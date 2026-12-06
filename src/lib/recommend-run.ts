@@ -108,7 +108,7 @@ async function compute(
       db.from("request_inputs").select("user_id, start_lat, start_lng, mood, travel_tolerance").eq("request_id", request.id),
       db.from("profiles").select("id, birth_year, likes, dislikes").in("id", userIds),
       db.from("group_members").select("user_id, likes, dislikes").eq("group_id", request.group_id).in("user_id", userIds),
-      db.from("places").select("id, name, category, lat, lng, tags"),
+      db.from("places").select("id, area_nm, category, lat, lng, tags"),
       db.from("latest_snapshots").select(
         "place_id, congest_lvl, cmrcl_age_rate, cmrcl_by_category, pay_cnt, pay_amt_min, pay_amt_max, temp, precipitation, precpt_type, pm10, pm25, air_idx, weather_alerts",
       ),
@@ -150,7 +150,7 @@ async function compute(
     return [
       {
         id: p.id,
-        name: p.name,
+        name: p.area_nm,
         category: p.category,
         tags: p.tags ?? [],
         congest_lvl: s.congest_lvl,
