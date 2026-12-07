@@ -49,10 +49,8 @@ npm run dev                         # http://localhost:3000
 - 그룹 목적은 `solo`(정원 1명), `family`, `friends`, `date` 네 가지다.
 - 출발지(`request_inputs`)는 본인에게만 보인다. 추천 계산은 서버(service role)에서 한다.
 - 공유 링크는 `get_shared_recommendation(id)` 로 추천 결과(`result`)만 공개한다.
-- 마이그레이션은 파일명 순서대로 적용한다: `…000_init_schema` → `…100_seed_places` → `…200_snapshot_retention` → `…300_group_purposes` → `…400_group_member_preferences`.
+- 마이그레이션은 파일명 순서대로 적용한다(`supabase db push`). 목록은 `supabase/migrations/` 를 본다. 흐름: 스키마·시드(`…init_schema`, `…seed_places`) → 수집 보존(`…snapshot_retention`) → 그룹·성향(`…group_purposes`, `…group_member_preferences`) → 장소 영역(`…place_areas`) → 나들이 요청(`…outing_requests`, `…travel_tolerance`, `…request_redesign`, `…outing_items`) → 계정 관리(`…account_management`) → 행사 보존·중복 처리(`…events_retention`, `…events_dedupe`) → DB 정리(`…db_cleanup`).
 - `places` 시드(121곳)는 `supabase/migrations/20261204000100_seed_places.sql` 이다. 출처는 citydata 페이지의 「서울시 주요 121장소 목록.xlsx」. 자치구·좌표는 목록에 없어 「영역.zip」으로 별도 마이그레이션에서 채운다.
-
-- 마이그레이션은 위 목록 뒤로 `20261206000000_place_areas` → `…100_outing_requests` → `…200_travel_tolerance` → `…300_request_redesign` → `…400_outing_items` 순서로 이어진다.
 - 출발 지역 선택용 행정동 목록(`src/lib/data/dongs.json`, 약 3,560곳)은 `scripts/build-dongs.mjs` 가 만든다. 받는 파일(`ver20261001`)과 사용법은 스크립트 머리말에 있다. 경계 전체가 아니라 동마다 대표점(소수점 3자리)만 쓴다.
   - **출처 표시(CC BY 4.0, 공공누리 제1유형):** 본 데이터는 통계청 통계지리정보서비스(SGIS, https://sgis.kostat.go.kr)에서 공공누리 제1유형(출처표시)으로 개방한 행정동 경계를 vuski/admdongkor(https://github.com/vuski/admdongkor)가 가공해 CC BY 4.0(https://creativecommons.org/licenses/by/4.0/deed.ko)으로 배포한 것이며, 무지개는 여기서 동마다 대표 좌표만 추출해 사용했다. 같은 문구를 동네 선택 화면에도 둔다(`DONG_ATTRIBUTION`).
   - 원저장소는 일부 지역 경계가 실제와 다를 수 있고 경계가 중요한 용도는 이용자가 직접 확인하라고 안내한다. 우리는 경계가 아니라 대표점만 쓴다.
@@ -127,3 +125,29 @@ supabase secrets set SEOUL_API_KEY=<키> COLLECTOR_SECRET=<임의의 긴 문자�
 - 대표 우선순위: manual > kopis > seoul_culture > tourapi. KOPIS 가 가격·시간·연령 정보가 가장 풍부하다.
 - 매번 전체를 다시 계산하므로 몇 번을 실행해도 같고, 대표가 삭제되면 다음 실행에서 가려졌던 쪽이 다시 보인다. 수집기는 `duplicate_of` 를 건드리지 않는다.
 - 2026-12-07 운영 데이터 기준 1,415건 중 38건이 묶였다(서울시↔KOPIS 대부분, 서울시↔TourAPI 일부). 스케줄은 `supabase/cron/events.sql` 의 3) 이다.
+
+## 운영 스케줄 한눈에
+
+모두 pg_cron 이고 시각은 KST 다. 등록 SQL 은 `supabase/cron/` 에 있고, 마이그레이션이 아니라 직접 한 번 실행한다.
+
+| 작업 | 주기·시각 | 하는 일 | 등록 파일 |
+| --- | --- | --- | --- |
+| `collect-citydata` | 30분마다 | 121곳 실시간 데이터를 `snapshots` 에 저장 | `collector.sql` |
+| `purge-snapshots` | 04:00 | 3일 지난 스냅샷 삭제 | `collector.sql` |
+| `collect-events` | 03:30 | 서울시 문화행사 수집 | `events.sql` |
+| `collect-kopis` | 03:50 | KOPIS 서울 공연 수집 | `kopis.sql` |
+| `collect-tourapi` | 04:00 | 한국관광공사 행사 수집 | `tourapi.sql` |
+| `purge-events` | 04:10 | 보존 기간이 지난 행사 삭제 | `events.sql` |
+| `dedupe-events` | 04:20 | 출처가 다른 같은 행사 묶기 | `events.sql` |
+| `purge-cron-history` | 04:30 | 7일 지난 pg_cron 실행 기록 삭제 | `maintenance.sql` |
+
+수집한 행사는 아직 앱 화면과 추천 계산에서 쓰지 않는다(수집·정리까지만 끝난 상태).
+
+## DB 점검
+
+`supabase db advisors --remote` 로 보안·성능 점검을 돌린다. 2026-12-07 점검에서 나온 것과 처리는 다음과 같다.
+
+- 중복 인덱스(`snapshots`): 마이그레이션 `…db_cleanup` 에서 제거.
+- `rls_auto_enable()` 을 anon·authenticated 가 호출 가능: 같은 마이그레이션에서 실행 권한 회수.
+- `get_shared_recommendation`(anon)과 `cast_vote`, `join_group` 등 로그인 사용자용 RPC 의 SECURITY DEFINER 경고: 공유 링크와 그룹 기능을 위한 의도된 공개다. 공유 링크는 추측하기 어려운 추천 id 가 곧 열쇠이고, 나머지 RPC 는 함수 안에서 호출자(`auth.uid()`)나 그룹 소속을 검사한다. 그대로 둔다.
+- 유출된 비밀번호 보호(Auth) 꺼짐: Supabase 대시보드 설정이며 플랜 제한이 있다. 이메일 가입자가 늘기 전에 켠다.
