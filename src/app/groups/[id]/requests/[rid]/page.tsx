@@ -231,6 +231,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
           <button type="submit" className="w-full rounded-lg border border-zinc-300 px-4 py-3 text-sm dark:border-zinc-700">
             {collecting ? "추천 받기" : "다시 추천받기"}
           </button>
+          {!collecting && <p className="mt-1 text-center text-xs text-zinc-500">지금까지 추천한 곳은 빼고 다시 골라요.</p>}
         </form>
       )}
       <Link href={`/groups/${id}`} className="text-sm text-zinc-500 underline">그룹으로 돌아가기</Link>
