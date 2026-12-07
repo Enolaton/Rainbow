@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  adjustWeights,
   affinity,
   ageBandOf,
   budgetScore,
@@ -142,7 +143,7 @@ test("이동: '적게 움직임'의 허용 시간을 넘는 장소는 빠지고,
   const r = scorePlaces(base([near, far], people, { travel }));
   assert.deepEqual(r.ranked.map((x) => x.place_id), [1]);
   assert.equal(r.excluded.travel, 1);
-  assert.equal(r.ranked[0].parts.D, 1); // b 는 120분이어도 감점 없음
+  assert.equal(r.ranked[0].parts.D, 0.73); // a: 20분 = 허용 30분 안에서 가까운 편(0.47), b 는 120분이어도 감점 없음(1)
   assert.equal(r.ranked[0].max_minutes, 120);
   assert.ok(r.used.includes("D"));
 });
@@ -153,7 +154,7 @@ test("이동: 보통은 60분을 넘는 만큼 점수가 깎인다", () => {
   const people = [person({ id: "p", tolerance: "normal" })];
   const r = scorePlaces(base([a, b], people, { travel: { 1: { p: 30 }, 2: { p: 90 } } }));
   assert.equal(r.ranked[0].place_id, 1);
-  assert.equal(r.ranked.find((x) => x.place_id === 2)?.parts.D, 0.5);
+  assert.equal(r.ranked.find((x) => x.place_id === 2)?.parts.D, 0.1); // 90분: 가까움 0.2 × (1 − 초과 0.5)
 });
 
 test("이동 정보가 일부 장소에만 있으면 이동 항목을 빼고 비교한다", () => {
@@ -189,4 +190,87 @@ test("shortlist: 이동을 뺀 점수 상위 k곳만 고른다", () => {
 test("후보가 없으면 빈 결과", () => {
   const r = scorePlaces(base([], [person({ id: "a" })]));
   assert.deepEqual(r.ranked, []);
+});
+
+// ---------------------------------------------------------------- 조건에 따른 가중치 조정
+
+const sum = (w: Record<string, number>) => Object.values(w).reduce((a, b) => a + b, 0);
+
+function adjInput(over: Partial<Pick<EngineInput, "groupType" | "budgetBand" | "purpose">> & { people?: Person[] } = {}) {
+  const ppl = over.people ?? [
+    { id: "a", age_band: "20", likes: ["카페", "맛집"], dislikes: [], mood: "new", tolerance: "normal" } as Person,
+    { id: "b", age_band: "30", likes: ["카페"], dislikes: [], mood: "new", tolerance: "normal" } as Person,
+  ];
+  return { groupType: over.groupType ?? "friends", budgetBand: over.budgetBand ?? 2, purpose: over.purpose ?? ("both" as const), people: ppl };
+}
+
+test("평범한 조건이면 기본 가중치 그대로이고 조정 내역이 없다", () => {
+  const r = adjustWeights(adjInput());
+  assert.deepEqual(r.adjustments, []);
+  assert.deepEqual(r.weights, WEIGHTS.friends);
+});
+
+test("이동을 적게 하고 싶은 사람이 있으면 이동 비중이 오르고 합은 1 이다", () => {
+  const people = adjInput().people.map((p, i) => (i === 0 ? { ...p, tolerance: "little" as const } : p));
+  const r = adjustWeights(adjInput({ people }));
+  assert.ok(r.weights.D > WEIGHTS.friends.D);
+  assert.ok(Math.abs(sum(r.weights) - 1) < 0.01);
+  assert.equal(r.adjustments.find((a) => a.part === "D")?.factor, 2);
+});
+
+test("모두 이동이 상관없어도 이동 비중은 바꾸지 않는다(점수가 모두 같아 의미가 없다)", () => {
+  const people = adjInput().people.map((p) => ({ ...p, tolerance: "any" as const }));
+  assert.deepEqual(adjustWeights(adjInput({ people })).weights, WEIGHTS.friends);
+});
+
+test("예산대에 따라 예산 비중이 오르내린다", () => {
+  assert.ok(adjustWeights(adjInput({ budgetBand: 1 })).weights.B > WEIGHTS.friends.B);
+  assert.ok(adjustWeights(adjInput({ budgetBand: 4 })).weights.B < WEIGHTS.friends.B);
+});
+
+test("취향을 아무도 고르지 않으면 취향 비중이 내려가고, 자세히 고르면 올라간다", () => {
+  const none = adjInput().people.map((p) => ({ ...p, likes: [], dislikes: [] }));
+  assert.ok(adjustWeights(adjInput({ people: none })).weights.P < WEIGHTS.friends.P);
+  const many = adjInput().people.map((p) => ({ ...p, likes: ["카페", "맛집", "쇼핑"], dislikes: ["야경", "액티비티"] }));
+  assert.ok(adjustWeights(adjInput({ people: many })).weights.P > WEIGHTS.friends.P);
+});
+
+test("한적하게를 고른 사람이 있으면 혼잡도 비중이 오르고, 모두 활기차게면 내려간다", () => {
+  const calm = adjInput().people.map((p, i) => (i === 0 ? { ...p, mood: "calm" } : p));
+  assert.ok(adjustWeights(adjInput({ people: calm })).weights.C > WEIGHTS.friends.C);
+  const lively = adjInput().people.map((p) => ({ ...p, mood: "lively" }));
+  assert.ok(adjustWeights(adjInput({ people: lively })).weights.C < WEIGHTS.friends.C);
+});
+
+test("날씨·연령대 비중은 조건이 어떻든 비율이 바뀌지 않고 나머지와 함께 정규화만 된다", () => {
+  const people = adjInput().people.map((p, i) => ({ ...p, age_band: i === 0 ? "10" : "50" }));
+  const r = adjustWeights(adjInput({ people, purpose: "food" }));
+  assert.deepEqual(r.adjustments, []);
+  assert.deepEqual(r.weights, WEIGHTS.friends);
+});
+
+test("이유 문장에 개인을 가리키는 표현이 없다", () => {
+  const people = adjInput().people.map((p, i) => ({ ...p, tolerance: "little" as const, mood: i === 0 ? "calm" : p.mood, likes: [], dislikes: [] }));
+  const r = adjustWeights(adjInput({ people, budgetBand: 1 }));
+  assert.equal(r.adjustments.length, 4);
+  for (const a of r.adjustments) assert.ok(!/(님|사람이|[a-z0-9-]{8,})/.test(a.reason), a.reason);
+});
+
+test("weightsOverride 를 주면 조건 조정 없이 그 가중치를 쓴다", () => {
+  const r = scorePlaces({
+    groupType: "friends", budgetBand: 1, purpose: "both", people: adjInput().people,
+    places: [place({ id: 1 })], weightsOverride: WEIGHTS.friends,
+  });
+  assert.deepEqual(r.weights, WEIGHTS.friends);
+  assert.deepEqual(r.adjustments, []);
+});
+
+test("scorePlaces 는 조정된 가중치를 결과에 담는다", () => {
+  const r = scorePlaces({
+    groupType: "friends", budgetBand: 1, purpose: "both",
+    people: adjInput().people,
+    places: [place({ id: 1 }), place({ id: 2 })],
+  });
+  assert.ok(r.weights.B > WEIGHTS.friends.B);
+  assert.equal(r.adjustments[0].part, "B");
 });
