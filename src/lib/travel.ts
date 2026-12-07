@@ -23,23 +23,28 @@ export interface TravelFit {
   excluded: boolean;
   /** 허용 시간을 넘긴 비율(0 이상). 허용 안이면 0 */
   excess: number;
+  /** 허용 시간 안에서 얼마나 가까운가 0.2~1. 허용 시간에 가까울수록 낮다. '상관없음'은 항상 1 */
+  closeness: number;
 }
 
 /** 한 사람의 이동시간(분)이 허용도에 맞는지. '상관없음'은 아무리 멀어도 감점이 없다. */
 export function travelFit(minutes: number, tolerance: Tolerance): TravelFit {
   const max = TOLERANCES.find((t) => t.value === tolerance)?.maxMinutes ?? null;
-  if (max === null || minutes <= max) return { excluded: false, excess: 0 };
-  return { excluded: tolerance === "little", excess: (minutes - max) / max };
+  if (max === null) return { excluded: false, excess: 0, closeness: 1 };
+  const closeness = Math.round((1 - 0.8 * Math.min(1, minutes / max)) * 1000) / 1000;
+  if (minutes <= max) return { excluded: false, excess: 0, closeness };
+  return { excluded: tolerance === "little", excess: (minutes - max) / max, closeness };
 }
 
 /**
- * 이동 적합도 D(0~1). 1 − 참여자별 초과 비율(최대 1)의 평균.
- * 후보를 뺄지는 따로 보고(excluded), 여기서는 점수만 낸다.
+ * 이동 적합도 D(0~1). 참여자별 (가까움 × (1 − 초과 비율, 최대 1))의 평균.
+ * 허용 시간 안에서도 가까울수록 높아서, 이동 비중을 올리면 가까운 곳이 실제로 앞선다.
+ * '상관없음'인 사람은 아무리 멀어도 감점이 없다. 후보를 뺄지는 따로 보고(excluded), 여기서는 점수만 낸다.
  */
 export function travelScore(fits: readonly TravelFit[]): number {
   if (fits.length === 0) return 1;
-  const sum = fits.reduce((acc, f) => acc + Math.min(1, f.excess), 0);
-  return 1 - sum / fits.length;
+  const sum = fits.reduce((acc, f) => acc + f.closeness * (1 - Math.min(1, f.excess)), 0);
+  return sum / fits.length;
 }
 
 /** 두 점 사이 직선거리(km). 이동시간 추정에는 쓰지 않고, 도보 조회가 필요한 거리인지 가르는 데만 쓴다. */

@@ -72,6 +72,8 @@ export interface EngineInput {
   people: Person[];
   places: PlaceInfo[];
   travel?: TravelMatrix;
+  /** 조건 조정 없이 이 가중치를 그대로 쓴다. 조정 효과를 비교하는 분석·테스트용이며 서비스 코드는 넘기지 않는다. */
+  weightsOverride?: Weights;
 }
 
 export interface Scored {
@@ -256,37 +258,33 @@ const sumOf = (w: Weights) => (Object.values(w) as number[]).reduce((a, b) => a 
 /**
  * 그룹 유형별 기본 가중치에, 이번에 선택된 조건에 따라 항목별 배수를 곱하고 합이 1 이 되게 다시 맞춘다.
  * 조건이 모두 평범하면 기본값 그대로다. 이유 문장은 개인을 가리키지 않는다(결과는 그룹원 모두와 공유 링크로 보인다).
- *   이동 D   이동 허용도가 '적게'인 사람이 있으면 ×1.5, 모두 '상관없음'이면 ×0.5
- *   예산 B   예산대 1(3만원 이하)이면 ×1.5, 3 이상(10만원 이상)이면 ×0.6
- *   취향 P   아무도 취향을 고르지 않았으면 ×0.6, 한 명당 평균 4개 이상 골랐으면 ×1.3
- *   혼잡 C   '한적하게'를 고른 사람이 있으면 ×1.4, 모두 '활기차게'면 ×0.6
- *   연령 A   참여자 연령대가 20년 이상 벌어지면 ×1.3
- *   날씨 W   식사 위주(purpose = food)면 ×0.7
+ *   이동 D   이동 허용도가 '적게'인 사람이 있으면 ×2
+ *   예산 B   예산대 1(3만원 이하)이면 ×2, 3 이상(10만원 이상)이면 ×0.5
+ *   취향 P   아무도 취향을 고르지 않았으면 ×0.5, 한 명당 평균 4개 이상 골랐으면 ×2
+ *   혼잡 C   '한적하게'를 고른 사람이 있으면 ×2, 모두 '활기차게'면 ×0.5
+ * 일부러 조정하지 않는 항목: 날씨 W 는 점수 차이가 거의 없어(실내 0.8 고정) 비중을 바꿔도 순위가 안 바뀌고,
+ * 연령대 A 는 이미 순위에 가장 큰 영향을 주며 연령대가 다양할수록 어느 쪽이 좋다는 근거가 없다.
+ * '모두 이동 상관없음'도 이동 점수가 모두 1 이라 비중이 의미 없어 조정하지 않는다.
+ * 2026-12-07 실데이터(121곳)로 시험해 정한 시작값이며 사용자 테스트 뒤에 조정한다.
  */
 export function adjustWeights(input: Pick<EngineInput, "groupType" | "budgetBand" | "purpose" | "people">): {
   weights: Weights;
   adjustments: WeightAdjustment[];
 } {
-  const { groupType, budgetBand, purpose, people } = input;
+  const { groupType, budgetBand, people } = input;
   const factor: Partial<Record<PartKey, { f: number; reason: string }>> = {};
 
-  if (people.some((p) => p.tolerance === "little")) factor.D = { f: 1.5, reason: "이동을 적게 하고 싶은 조건이 있어 이동 비중을 높였어요." };
-  else if (people.length > 0 && people.every((p) => p.tolerance === "any")) factor.D = { f: 0.5, reason: "모두 이동이 상관없어 이동 비중을 낮췄어요." };
+  if (people.some((p) => p.tolerance === "little")) factor.D = { f: 2, reason: "이동을 적게 하고 싶은 조건이 있어 이동 비중을 높였어요." };
 
-  if (budgetBand <= 1) factor.B = { f: 1.5, reason: "예산 한도가 낮아 예산 비중을 높였어요." };
-  else if (budgetBand >= 3) factor.B = { f: 0.6, reason: "예산이 넉넉해 예산 비중을 낮췄어요." };
+  if (budgetBand <= 1) factor.B = { f: 2, reason: "예산 한도가 낮아 예산 비중을 높였어요." };
+  else if (budgetBand >= 3) factor.B = { f: 0.5, reason: "예산이 넉넉해 예산 비중을 낮췄어요." };
 
   const picked = people.map((p) => p.likes.length + p.dislikes.length);
-  if (people.length > 0 && picked.every((n) => n === 0)) factor.P = { f: 0.6, reason: "고른 취향이 없어 취향 비중을 낮췄어요." };
-  else if (people.length > 0 && mean(picked) >= 4) factor.P = { f: 1.3, reason: "취향을 자세히 골라 취향 비중을 높였어요." };
+  if (people.length > 0 && picked.every((n) => n === 0)) factor.P = { f: 0.5, reason: "고른 취향이 없어 취향 비중을 낮췄어요." };
+  else if (people.length > 0 && mean(picked) >= 4) factor.P = { f: 2, reason: "취향을 자세히 골라 취향 비중을 높였어요." };
 
-  if (people.some((p) => p.mood === "calm")) factor.C = { f: 1.4, reason: "한적한 곳을 원하는 조건이 있어 혼잡도 비중을 높였어요." };
-  else if (people.length > 0 && people.every((p) => p.mood === "lively")) factor.C = { f: 0.6, reason: "모두 활기찬 곳을 원해 혼잡도 비중을 낮췄어요." };
-
-  const bands = people.map((p) => Number(p.age_band)).filter(Number.isFinite);
-  if (bands.length > 1 && Math.max(...bands) - Math.min(...bands) >= 20) factor.A = { f: 1.3, reason: "연령대가 다양해 연령대 소비 비중을 높였어요." };
-
-  if (purpose === "food") factor.W = { f: 0.7, reason: "식사가 중심이라 날씨 비중을 낮췄어요." };
+  if (people.some((p) => p.mood === "calm")) factor.C = { f: 2, reason: "한적한 곳을 원하는 조건이 있어 혼잡도 비중을 높였어요." };
+  else if (people.length > 0 && people.every((p) => p.mood === "lively")) factor.C = { f: 0.5, reason: "모두 활기찬 곳을 원해 혼잡도 비중을 낮췄어요." };
 
   const base = WEIGHTS[groupType];
   const scaled = { ...base };
@@ -313,7 +311,9 @@ function minMax(values: (number | null)[]): (v: number | null) => number | null 
 
 export function scorePlaces(input: EngineInput): EngineResult {
   const { people, groupType, budgetBand, purpose } = input;
-  const { weights, adjustments } = adjustWeights({ groupType, budgetBand, purpose, people });
+  const { weights, adjustments } = input.weightsOverride
+    ? { weights: input.weightsOverride, adjustments: [] }
+    : adjustWeights({ groupType, budgetBand, purpose, people });
   const excluded = { weather: 0, dislike: 0, travel: 0 };
 
   // 1) 필터: 날씨, 비선호, (이동 정보가 있으면) '적게 움직임' 허용 시간 초과
