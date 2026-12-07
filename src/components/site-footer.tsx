@@ -25,10 +25,18 @@ export function SiteFooter() {
           <h2 className="font-medium text-zinc-600 dark:text-zinc-400">데이터 출처</h2>
           <ul className="mt-1 list-disc space-y-1 pl-4">
             <li>
-              날씨·혼잡도·카드 소비 등 실시간 도시데이터: 서울 열린데이터광장(
+              날씨·혼잡도·카드 소비 등 실시간 도시데이터와 문화행사: 서울 열린데이터광장(
               <a href="https://data.seoul.go.kr" target="_blank" rel="noopener noreferrer" className={link}>data.seoul.go.kr</a>)
             </li>
             <li>이동 시간·주변 장소 검색: 카카오</li>
+            <li>
+              공연 정보: (재)예술경영지원센터 공연예술통합전산망(
+              <a href="https://www.kopis.or.kr" target="_blank" rel="noopener noreferrer" className={link}>www.kopis.or.kr</a>)
+            </li>
+            <li>
+              축제·행사 정보: 한국관광공사 TourAPI(
+              <a href="https://api.visitkorea.or.kr" target="_blank" rel="noopener noreferrer" className={link}>api.visitkorea.or.kr</a>)
+            </li>
             <li>
               행정동 위치: 통계청{" "}
               <a href={sgis.href} target="_blank" rel="noopener noreferrer" className={link}>{sgis.label}</a>{" "}
