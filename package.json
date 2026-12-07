@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --no-warnings --test supabase/functions/collect-citydata/*.test.ts src/lib/*.test.ts"
+    "test": "node --no-warnings --test supabase/functions/collect-citydata/*.test.ts supabase/functions/collect-events/*.test.ts supabase/functions/collect-kopis/*.test.ts supabase/functions/collect-tourapi/*.test.ts src/lib/*.test.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

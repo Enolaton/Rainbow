@@ -81,3 +81,49 @@ supabase secrets set SEOUL_API_KEY=<키> COLLECTOR_SECRET=<임의의 긴 문자�
 이후 `supabase/cron/collector.sql` 의 안내대로 SQL Editor 에서 스케줄을 건다. `--no-verify-jwt` 로 배포하므로 요청은 `x-collector-secret` 헤더로 인증한다. 수동 시험은 `?limit=3` 처럼 앞의 N곳만 수집할 수 있다.
 
 > `index.ts` 는 Deno 에서만 실행되어 로컬에서 시험하지 못했다. 배포 후 `?limit=3` 으로 먼저 확인할 것.
+
+## 행사 수집 (Edge Function)
+
+`supabase/functions/collect-events/` 가 서울 열린데이터광장 「서울시 문화행사 정보」(`culturalEventInfo`, 공공누리 제1유형)를 하루 한 번 받아 아직 끝나지 않은 행사만 `events` 에 저장한다(`source = 'seoul_culture'`). 행사 번호(`cultcode`)로 중복을 막고, 좌표에서 1.5km 안에 있는 가장 가까운 주요 장소(121곳)의 `area_cd` 를 연결한다.
+
+| 파일 | 역할 |
+| --- | --- |
+| `parse.ts` | JSON → `events` 행. 오류 코드는 `EventApiError` |
+| `collector.ts` | 페이지 호출·필터·장소 연결·저장 |
+| `index.ts` | Deno 진입점(인증, 환경 연결). 로직 없음 |
+
+보존: 기간 7일 이하는 종료 1일 뒤, 8일 이상은 종료 7일 뒤에 지운다. 기간이 730일을 넘거나 종료일이 2년 이상 뒤인 상설 행사는 종료일을 믿지 않고, 외부 수집 행사는 14일 동안 수집되지 않으면(`last_seen_at`) 원본에서 사라진 것으로 보고 지운다(`private.purge_events()`).
+
+배포와 스케줄은 `supabase/cron/events.sql` 의 안내를 따른다. 시크릿은 `collect-citydata` 와 같다. 콘서트(KOPIS)나 팝업은 이 API 에 거의 없어 별도 수집이 필요하다.
+
+## 공연 수집 (KOPIS)
+
+`supabase/functions/collect-kopis/` 가 KOPIS(공연예술통합전산망) 서울 공연(`signgucode=11`)을 앞으로 90일치 받아 `events` 에 저장한다(`source = 'kopis'`). 출처: (재)예술경영지원센터 공연예술통합전산망(www.kopis.or.kr). 서비스 화면에 출처를 표기해야 한다.
+
+- 목록(`pblprfr`)에는 좌표·가격·시간이 없어, **처음 보는 공연만** 상세(`pblprfr/{id}`)와 공연장(`prfplc/{id}`) 좌표를 추가로 받는다. 이미 좌표까지 채운 공연은 제목·기간만 갱신한다.
+- 장르는 서울시 문화행사의 분류와 맞춘다(대중음악 → 콘서트, 서양음악(클래식) → 클래식 등).
+- **KOPIS 는 요청이 몰리면 HTTP 400 으로 거부한다.** 동시 8개에서 82%, 순차 호출에서 0% 였다. 그래서 동시 2개, 호출 사이 0.12초, 실패 시 대기 후 재시도로 받는다. 기본 요청 도구의 User-Agent 도 400 으로 거부하므로 브라우저 형태의 값을 보낸다.
+- 한 번에 상세를 받는 새 공연은 250건까지(약 1분). 첫 수집은 여러 번 나눠 호출해야 모두 채워지고, 이후에는 하루 새 공연만 채운다.
+- 공통 코드(`EventRow`, 가까운 장소 연결)는 `supabase/functions/_shared/events.ts` 에 있다.
+
+배포와 스케줄은 `supabase/cron/kopis.sql` 의 안내를 따른다(시크릿 `KOPIS_API_KEY`).
+
+## 관광 행사 수집 (TourAPI)
+
+`supabase/functions/collect-tourapi/` 가 한국관광공사 국문 관광정보 서비스(KorService2)의 `searchFestival2` 로 서울 행사(`lDongRegnCd=11`)를 받아 `events` 에 저장한다(`source = 'tourapi'`). 출처: 한국관광공사. 서비스 화면에 출처를 표기해야 한다.
+
+- 응답에 좌표(`mapx` 경도, `mapy` 위도)가 있어 추가 호출 없이 한 번에 끝난다. 서울 행사 약 190건 중 끝나지 않은 것은 수십 건이다.
+- 인증키는 data.go.kr 의 일반 인증키를 `TOURAPI_KEY` 로 쓴다(디코딩 값을 그대로 넣으면 URL 인코딩은 코드가 한다).
+- 시작일 조건이 "그 날 이후 진행 중"이 아니라서 1년 전부터 요청한 뒤 종료일로 거른다.
+- 운영에 쓰려면 data.go.kr 에서 활용 사례 등록이 필요할 수 있다.
+
+배포와 스케줄은 `supabase/cron/tourapi.sql` 의 안내를 따른다.
+
+## 출처가 다른 같은 행사 묶기
+
+서울시 문화행사, KOPIS, TourAPI 가 같은 행사를 각자 올리는 경우가 있어(마포아트센터 청소년극 페스티벌, 서울라이트 등) `private.dedupe_events()` 가 하나만 보이게 한다. 원본은 지우지 않고 `events.duplicate_of` 에 대표 행사의 id 를 적으며, 공개 조회(RLS)는 `duplicate_of` 가 비어 있는 행사만 돌려준다.
+
+- 같은 행사로 보는 조건: 출처가 다르고, 기간이 겹치고, 장소가 500m 안이며, 제목에서 글자·숫자만 남겼을 때 한쪽이 다른 쪽에 들어 있다(짧은 쪽 6자 이상). 좌표가 없는 행사는 비교하지 않는다.
+- 대표 우선순위: manual > kopis > seoul_culture > tourapi. KOPIS 가 가격·시간·연령 정보가 가장 풍부하다.
+- 매번 전체를 다시 계산하므로 몇 번을 실행해도 같고, 대표가 삭제되면 다음 실행에서 가려졌던 쪽이 다시 보인다. 수집기는 `duplicate_of` 를 건드리지 않는다.
+- 2026-12-07 운영 데이터 기준 1,415건 중 38건이 묶였다(서울시↔KOPIS 대부분, 서울시↔TourAPI 일부). 스케줄은 `supabase/cron/events.sql` 의 3) 이다.
