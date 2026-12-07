@@ -47,6 +47,9 @@ export function GroupForm({ savedLikes, savedDislikes }: { savedLikes: string[];
       <PreferencePicker savedLikes={savedLikes} savedDislikes={savedDislikes} />
 
       {errors.form && <p role="alert" className="text-sm text-red-600">{errors.form}</p>}
+      <p className="text-xs text-zinc-500">
+        &lsquo;그룹 만들기&rsquo;를 누르면 닉네임·연령대·취향 태그가 이 그룹의 멤버에게 보이는 것에 동의한 것으로 봅니다. 집·회사 동네와 성별은 보이지 않아요.
+      </p>
       <button
         type="submit"
         disabled={pending}

@@ -49,7 +49,8 @@ npm run dev                         # http://localhost:3000
 - 그룹 목적은 `solo`(정원 1명), `family`, `friends`, `date` 네 가지다.
 - 출발지(`request_inputs`)는 본인에게만 보인다. 추천 계산은 서버(service role)에서 한다.
 - 공유 링크는 `get_shared_recommendation(id)` 로 추천 결과(`result`)만 공개한다.
-- 마이그레이션은 파일명 순서대로 적용한다(`supabase db push`). 목록은 `supabase/migrations/` 를 본다. 흐름: 스키마·시드(`…init_schema`, `…seed_places`) → 수집 보존(`…snapshot_retention`) → 그룹·성향(`…group_purposes`, `…group_member_preferences`) → 장소 영역(`…place_areas`) → 나들이 요청(`…outing_requests`, `…travel_tolerance`, `…request_redesign`, `…outing_items`) → 계정 관리(`…account_management`) → 행사 보존·중복 처리(`…events_retention`, `…events_dedupe`) → DB 정리(`…db_cleanup`).
+- 투표는 `cast_vote`, 다녀온 뒤 평가(좋았어요 1 / 별로예요 -1)는 `rate_outing(recommendation_id, rating)` 로만 쓴다. 평가는 참여자가, 일정이 확정된 요청에서, 나들이 날짜(서울 기준)가 된 뒤에만 할 수 있고 바꿀 수 있다. `votes` 의 직접 insert·update 권한은 거뒀다. 평가는 저장만 하고 추천 점수에는 아직 반영하지 않는다.
+- 마이그레이션은 파일명 순서대로 적용한다(`supabase db push`). 목록은 `supabase/migrations/` 를 본다. 흐름: 스키마·시드(`…init_schema`, `…seed_places`) → 수집 보존(`…snapshot_retention`) → 그룹·성향(`…group_purposes`, `…group_member_preferences`) → 장소 영역(`…place_areas`) → 나들이 요청(`…outing_requests`, `…travel_tolerance`, `…request_redesign`, `…outing_items`) → 계정 관리(`…account_management`) → 행사 보존·중복 처리(`…events_retention`, `…events_dedupe`) → DB 정리(`…db_cleanup`) → 평가 저장(`…outing_rating`).
 - `places` 시드(121곳)는 `supabase/migrations/20261204000100_seed_places.sql` 이다. 출처는 citydata 페이지의 「서울시 주요 121장소 목록.xlsx」. 자치구·좌표는 목록에 없어 「영역.zip」으로 별도 마이그레이션에서 채운다.
 - 출발 지역 선택용 행정동 목록(`src/lib/data/dongs.json`, 약 3,560곳)은 `scripts/build-dongs.mjs` 가 만든다. 받는 파일(`ver20261001`)과 사용법은 스크립트 머리말에 있다. 경계 전체가 아니라 동마다 대표점(소수점 3자리)만 쓴다.
   - **출처 표시(CC BY 4.0, 공공누리 제1유형):** 본 데이터는 통계청 통계지리정보서비스(SGIS, https://sgis.kostat.go.kr)에서 공공누리 제1유형(출처표시)으로 개방한 행정동 경계를 vuski/admdongkor(https://github.com/vuski/admdongkor)가 가공해 CC BY 4.0(https://creativecommons.org/licenses/by/4.0/deed.ko)으로 배포한 것이며, 무지개는 여기서 동마다 대표 좌표만 추출해 사용했다. 같은 문구를 동네 선택 화면에도 둔다(`DONG_ATTRIBUTION`).
@@ -125,6 +126,23 @@ supabase secrets set SEOUL_API_KEY=<키> COLLECTOR_SECRET=<임의의 긴 문자�
 - 대표 우선순위: manual > kopis > seoul_culture > tourapi. KOPIS 가 가격·시간·연령 정보가 가장 풍부하다.
 - 매번 전체를 다시 계산하므로 몇 번을 실행해도 같고, 대표가 삭제되면 다음 실행에서 가려졌던 쪽이 다시 보인다. 수집기는 `duplicate_of` 를 건드리지 않는다.
 - 2026-12-07 운영 데이터 기준 1,415건 중 38건이 묶였다(서울시↔KOPIS 대부분, 서울시↔TourAPI 일부). 스케줄은 `supabase/cron/events.sql` 의 3) 이다.
+
+## 추천 가중치 조정
+
+점수식은 여섯 항목(혼잡도 C, 연령대 소비 A, 취향 P, 이동 D, 날씨 W, 예산 B)의 가중합이다. 기본 가중치는 모임 목적별 표(`WEIGHTS`, `src/lib/recommend.ts`)이고, `adjustWeights()` 가 선택된 조건에 따라 항목별 배수를 곱한 뒤 합이 1 이 되게 다시 맞춘다. 조정한 항목과 이유는 `recommendations.result.meta.adjustments` 에 저장되어 결과 화면에 보인다. 이유 문장은 개인을 가리키지 않는다(결과는 그룹원 모두와 공유 링크로 보이기 때문).
+
+| 항목 | 조건 | 배수 |
+| --- | --- | --- |
+| 이동 D | 이동 허용도가 '적게'인 사람이 있음 | ×2 |
+| 예산 B | 예산대 1(3만원 이하) / 3 이상(10만원 이상) | ×2 / ×0.5 |
+| 취향 P | 아무도 취향을 고르지 않음 / 한 명당 평균 4개 이상 | ×0.5 / ×2 |
+| 혼잡도 C | '한적하게'를 고른 사람이 있음 / 모두 '활기차게' | ×2 / ×0.5 |
+
+날씨 W 와 연령대 A 는 조정하지 않는다. W 는 점수 차이가 거의 없어(실내 0.8 고정) 비중을 바꿔도 순위가 안 바뀌고, A 는 이미 순위에 가장 큰 영향을 주며 연령대가 다양할수록 어느 쪽이 좋다는 근거가 없다. '모두 이동 상관없음'도 이동 점수가 모두 1 이라 조정하지 않는다.
+
+이동 점수 D 는 사람마다 `가까움 × (1 − 허용 초과 비율)` 의 평균이다. 가까움은 허용 시간(적게 30분, 보통 60분) 안에서 1 → 0.2 로 줄고, '상관없음'은 항상 1 이다. 허용 안에서도 가까울수록 높아야 이동 비중을 올렸을 때 순위가 바뀐다(2026-12-07 실데이터에서 D 점수의 표준편차가 0.014 → 0.106).
+
+배수는 실데이터 121곳 시뮬레이션으로 정한 시작값이며 사용자 테스트 뒤에 조정한다. `EngineInput.weightsOverride` 로 조정 없는 기본 가중치와 비교할 수 있다.
 
 ## 운영 스케줄 한눈에
 
