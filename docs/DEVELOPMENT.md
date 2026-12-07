@@ -81,3 +81,15 @@ supabase secrets set SEOUL_API_KEY=<키> COLLECTOR_SECRET=<임의의 긴 문자�
 이후 `supabase/cron/collector.sql` 의 안내대로 SQL Editor 에서 스케줄을 건다. `--no-verify-jwt` 로 배포하므로 요청은 `x-collector-secret` 헤더로 인증한다. 수동 시험은 `?limit=3` 처럼 앞의 N곳만 수집할 수 있다.
 
 > `index.ts` 는 Deno 에서만 실행되어 로컬에서 시험하지 못했다. 배포 후 `?limit=3` 으로 먼저 확인할 것.
+
+## 행사 수집 (Edge Function)
+
+`supabase/functions/collect-events/` 가 서울 열린데이터광장 「서울시 문화행사 정보」(`culturalEventInfo`, 공공누리 제1유형)를 하루 한 번 받아 아직 끝나지 않은 행사만 `events` 에 저장한다(`source = 'seoul_culture'`). 행사 번호(`cultcode`)로 중복을 막고, 좌표에서 1.5km 안에 있는 가장 가까운 주요 장소(121곳)의 `area_cd` 를 연결한다.
+
+| 파일 | 역할 |
+| --- | --- |
+| `parse.ts` | JSON → `events` 행. 오류 코드는 `EventApiError` |
+| `collector.ts` | 페이지 호출·필터·장소 연결·저장 |
+| `index.ts` | Deno 진입점(인증, 환경 연결). 로직 없음 |
+
+배포와 스케줄은 `supabase/cron/events.sql` 의 안내를 따른다. 시크릿은 `collect-citydata` 와 같다. 콘서트(KOPIS)나 팝업은 이 API 에 거의 없어 별도 수집이 필요하다.
