@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  adjustWeights,
   affinity,
   ageBandOf,
   budgetScore,
@@ -189,4 +190,75 @@ test("shortlist: 이동을 뺀 점수 상위 k곳만 고른다", () => {
 test("후보가 없으면 빈 결과", () => {
   const r = scorePlaces(base([], [person({ id: "a" })]));
   assert.deepEqual(r.ranked, []);
+});
+
+// ---------------------------------------------------------------- 조건에 따른 가중치 조정
+
+const sum = (w: Record<string, number>) => Object.values(w).reduce((a, b) => a + b, 0);
+
+function adjInput(over: Partial<Pick<EngineInput, "groupType" | "budgetBand" | "purpose">> & { people?: Person[] } = {}) {
+  const ppl = over.people ?? [
+    { id: "a", age_band: "20", likes: ["카페", "맛집"], dislikes: [], mood: "new", tolerance: "normal" } as Person,
+    { id: "b", age_band: "30", likes: ["카페"], dislikes: [], mood: "new", tolerance: "normal" } as Person,
+  ];
+  return { groupType: over.groupType ?? "friends", budgetBand: over.budgetBand ?? 2, purpose: over.purpose ?? ("both" as const), people: ppl };
+}
+
+test("평범한 조건이면 기본 가중치 그대로이고 조정 내역이 없다", () => {
+  const r = adjustWeights(adjInput());
+  assert.deepEqual(r.adjustments, []);
+  assert.deepEqual(r.weights, WEIGHTS.friends);
+});
+
+test("이동을 적게 하고 싶은 사람이 있으면 이동 비중이 오르고 합은 1 이다", () => {
+  const people = adjInput().people.map((p, i) => (i === 0 ? { ...p, tolerance: "little" as const } : p));
+  const r = adjustWeights(adjInput({ people }));
+  assert.ok(r.weights.D > WEIGHTS.friends.D);
+  assert.ok(Math.abs(sum(r.weights) - 1) < 0.01);
+  assert.equal(r.adjustments.find((a) => a.part === "D")?.factor, 1.5);
+});
+
+test("모두 이동이 상관없으면 이동 비중이 내려간다", () => {
+  const people = adjInput().people.map((p) => ({ ...p, tolerance: "any" as const }));
+  assert.ok(adjustWeights(adjInput({ people })).weights.D < WEIGHTS.friends.D);
+});
+
+test("예산대에 따라 예산 비중이 오르내린다", () => {
+  assert.ok(adjustWeights(adjInput({ budgetBand: 1 })).weights.B > WEIGHTS.friends.B);
+  assert.ok(adjustWeights(adjInput({ budgetBand: 4 })).weights.B < WEIGHTS.friends.B);
+});
+
+test("취향을 아무도 고르지 않으면 취향 비중이 내려가고, 자세히 고르면 올라간다", () => {
+  const none = adjInput().people.map((p) => ({ ...p, likes: [], dislikes: [] }));
+  assert.ok(adjustWeights(adjInput({ people: none })).weights.P < WEIGHTS.friends.P);
+  const many = adjInput().people.map((p) => ({ ...p, likes: ["카페", "맛집", "쇼핑"], dislikes: ["야경", "액티비티"] }));
+  assert.ok(adjustWeights(adjInput({ people: many })).weights.P > WEIGHTS.friends.P);
+});
+
+test("한적하게를 고른 사람이 있으면 혼잡도 비중이 오른다", () => {
+  const people = adjInput().people.map((p, i) => (i === 0 ? { ...p, mood: "calm" } : p));
+  assert.ok(adjustWeights(adjInput({ people })).weights.C > WEIGHTS.friends.C);
+});
+
+test("연령대가 20년 이상 벌어지면 연령 비중이 오르고, 식사 위주면 날씨 비중이 내려간다", () => {
+  const people = adjInput().people.map((p, i) => (i === 0 ? { ...p, age_band: "10" } : { ...p, age_band: "40" }));
+  assert.ok(adjustWeights(adjInput({ people })).weights.A > WEIGHTS.friends.A);
+  assert.ok(adjustWeights(adjInput({ purpose: "food" })).weights.W < WEIGHTS.friends.W);
+});
+
+test("이유 문장에 개인을 가리키는 표현이 없다", () => {
+  const people = adjInput().people.map((p, i) => ({ ...p, tolerance: "little" as const, mood: i === 0 ? "calm" : p.mood, age_band: i === 0 ? "10" : "50" }));
+  const r = adjustWeights(adjInput({ people, budgetBand: 1, purpose: "food" }));
+  assert.ok(r.adjustments.length >= 4);
+  for (const a of r.adjustments) assert.ok(!/(님|사람이|[a-z0-9-]{8,})/.test(a.reason.replace(/한 사람/g, "")), a.reason);
+});
+
+test("scorePlaces 는 조정된 가중치를 결과에 담는다", () => {
+  const r = scorePlaces({
+    groupType: "friends", budgetBand: 1, purpose: "both",
+    people: adjInput().people,
+    places: [place({ id: 1 }), place({ id: 2 })],
+  });
+  assert.ok(r.weights.B > WEIGHTS.friends.B);
+  assert.equal(r.adjustments[0].part, "B");
 });

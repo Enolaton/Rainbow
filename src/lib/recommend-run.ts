@@ -215,7 +215,7 @@ async function compute(
       },
       result: {
         places: top,
-        meta: { weights: result.weights, used: result.used, excluded: result.excluded, travel_used: result.used.includes("D") },
+        meta: { weights: result.weights, adjustments: result.adjustments, used: result.used, excluded: result.excluded, travel_used: result.used.includes("D") },
       },
     })
     .select("id")

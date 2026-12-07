@@ -9,7 +9,7 @@ export type GroupType = "family" | "friends" | "date" | "solo";
 export type PartKey = "C" | "A" | "P" | "D" | "W" | "B";
 export type Weights = Record<PartKey, number>;
 
-/** 그룹 유형별 가중치 프리셋(시작값, 사용자 테스트 후 조정). 기획안의 표와 같다. */
+/** 그룹 유형별 기본 가중치(시작값). 실제 계산에는 선택된 조건에 따라 adjustWeights 가 조정한 값을 쓴다. */
 export const WEIGHTS: Record<GroupType, Weights> = {
   solo: { C: 0.2, A: 0.25, P: 0.3, D: 0.05, W: 0.1, B: 0.1 },
   date: { C: 0.25, A: 0.2, P: 0.2, D: 0.15, W: 0.1, B: 0.1 },
@@ -86,9 +86,18 @@ export interface Scored {
   max_minutes: number | null;
 }
 
+/** 선택한 조건 때문에 어떤 항목의 비중을 바꿨는지. 개인별 정보는 담지 않고 결과와 함께 모두에게 보인다. */
+export interface WeightAdjustment {
+  part: PartKey;
+  /** 기본 비중에 곱한 값(1보다 크면 높인 것) */
+  factor: number;
+  reason: string;
+}
+
 export interface EngineResult {
   ranked: Scored[];
   weights: Weights;
+  adjustments: WeightAdjustment[];
   /** 점수식에 실제로 쓴 항목 */
   used: PartKey[];
   excluded: { weather: number; dislike: number; travel: number };
@@ -240,6 +249,56 @@ export function budgetScore(place: PlaceInfo, band: number): number | null {
   return ticket <= cap ? 1 : clamp01(1 - (ticket - cap) / cap);
 }
 
+// ---------------------------------------------------------------- 조건에 따른 가중치 조정
+
+const sumOf = (w: Weights) => (Object.values(w) as number[]).reduce((a, b) => a + b, 0);
+
+/**
+ * 그룹 유형별 기본 가중치에, 이번에 선택된 조건에 따라 항목별 배수를 곱하고 합이 1 이 되게 다시 맞춘다.
+ * 조건이 모두 평범하면 기본값 그대로다. 이유 문장은 개인을 가리키지 않는다(결과는 그룹원 모두와 공유 링크로 보인다).
+ *   이동 D   이동 허용도가 '적게'인 사람이 있으면 ×1.5, 모두 '상관없음'이면 ×0.5
+ *   예산 B   예산대 1(3만원 이하)이면 ×1.5, 3 이상(10만원 이상)이면 ×0.6
+ *   취향 P   아무도 취향을 고르지 않았으면 ×0.6, 한 명당 평균 4개 이상 골랐으면 ×1.3
+ *   혼잡 C   '한적하게'를 고른 사람이 있으면 ×1.4, 모두 '활기차게'면 ×0.6
+ *   연령 A   참여자 연령대가 20년 이상 벌어지면 ×1.3
+ *   날씨 W   식사 위주(purpose = food)면 ×0.7
+ */
+export function adjustWeights(input: Pick<EngineInput, "groupType" | "budgetBand" | "purpose" | "people">): {
+  weights: Weights;
+  adjustments: WeightAdjustment[];
+} {
+  const { groupType, budgetBand, purpose, people } = input;
+  const factor: Partial<Record<PartKey, { f: number; reason: string }>> = {};
+
+  if (people.some((p) => p.tolerance === "little")) factor.D = { f: 1.5, reason: "이동을 적게 하고 싶은 조건이 있어 이동 비중을 높였어요." };
+  else if (people.length > 0 && people.every((p) => p.tolerance === "any")) factor.D = { f: 0.5, reason: "모두 이동이 상관없어 이동 비중을 낮췄어요." };
+
+  if (budgetBand <= 1) factor.B = { f: 1.5, reason: "예산 한도가 낮아 예산 비중을 높였어요." };
+  else if (budgetBand >= 3) factor.B = { f: 0.6, reason: "예산이 넉넉해 예산 비중을 낮췄어요." };
+
+  const picked = people.map((p) => p.likes.length + p.dislikes.length);
+  if (people.length > 0 && picked.every((n) => n === 0)) factor.P = { f: 0.6, reason: "고른 취향이 없어 취향 비중을 낮췄어요." };
+  else if (people.length > 0 && mean(picked) >= 4) factor.P = { f: 1.3, reason: "취향을 자세히 골라 취향 비중을 높였어요." };
+
+  if (people.some((p) => p.mood === "calm")) factor.C = { f: 1.4, reason: "한적한 곳을 원하는 조건이 있어 혼잡도 비중을 높였어요." };
+  else if (people.length > 0 && people.every((p) => p.mood === "lively")) factor.C = { f: 0.6, reason: "모두 활기찬 곳을 원해 혼잡도 비중을 낮췄어요." };
+
+  const bands = people.map((p) => Number(p.age_band)).filter(Number.isFinite);
+  if (bands.length > 1 && Math.max(...bands) - Math.min(...bands) >= 20) factor.A = { f: 1.3, reason: "연령대가 다양해 연령대 소비 비중을 높였어요." };
+
+  if (purpose === "food") factor.W = { f: 0.7, reason: "식사가 중심이라 날씨 비중을 낮췄어요." };
+
+  const base = WEIGHTS[groupType];
+  const scaled = { ...base };
+  for (const k of Object.keys(factor) as PartKey[]) scaled[k] = base[k] * (factor[k]?.f ?? 1);
+  const total = sumOf(scaled);
+  const weights = { ...scaled };
+  for (const k of Object.keys(weights) as PartKey[]) weights[k] = Math.round((scaled[k] / total) * 1000) / 1000;
+
+  const adjustments = (Object.keys(factor) as PartKey[]).map((part) => ({ part, factor: factor[part]!.f, reason: factor[part]!.reason }));
+  return { weights, adjustments };
+}
+
 // ---------------------------------------------------------------- 점수 계산
 
 type RawParts = { C: number | null; A: number | null; P: number; W: number; B: number | null };
@@ -254,7 +313,7 @@ function minMax(values: (number | null)[]): (v: number | null) => number | null 
 
 export function scorePlaces(input: EngineInput): EngineResult {
   const { people, groupType, budgetBand, purpose } = input;
-  const weights = WEIGHTS[groupType];
+  const { weights, adjustments } = adjustWeights({ groupType, budgetBand, purpose, people });
   const excluded = { weather: 0, dislike: 0, travel: 0 };
 
   // 1) 필터: 날씨, 비선호, (이동 정보가 있으면) '적게 움직임' 허용 시간 초과
@@ -335,7 +394,7 @@ export function scorePlaces(input: EngineInput): EngineResult {
   });
 
   ranked.sort((a, b) => b.score - a.score || a.place_id - b.place_id);
-  return { ranked, weights, used, excluded };
+  return { ranked, weights, adjustments, used, excluded };
 }
 
 /** 이동시간을 구할 후보 장소: 이동을 뺀 점수 상위 k곳. API 호출 수를 줄이려는 1차 선별이다. */
