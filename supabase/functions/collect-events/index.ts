@@ -55,6 +55,7 @@ Deno.serve(async (req) => {
     },
     // 서울 기준 오늘 날짜(UTC+9)
     today: () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10),
+    now: () => new Date(),
   });
 
   console.log(JSON.stringify({ ...result, failedPages: result.failedPages.length }));

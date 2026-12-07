@@ -2,6 +2,7 @@
 -- citydata 스케줄(collector.sql)을 이미 걸었다면 project_url, collector_secret 은 Vault 에 있으므로 1) 은 건너뛴다.
 --
 -- 사전 준비
+--   0. 마이그레이션 20261207000000_events_retention 적용(last_seen_at 열과 purge_events 함수)
 --   1. Edge Function 배포:  supabase functions deploy collect-events --no-verify-jwt
 --      (시크릿 SEOUL_API_KEY, COLLECTOR_SECRET 은 collect-citydata 와 같은 값을 쓴다)
 --   2. 수동 시험:  curl -X POST -H "x-collector-secret: <값>" https://<project-ref>.supabase.co/functions/v1/collect-events
@@ -25,11 +26,13 @@ select cron.schedule(
   $$
 );
 
--- 2) 매일 새벽 4시 10분(KST = 19:10 UTC)에 끝난 지 30일이 지난 서울시 행사 삭제
+-- 2) 매일 새벽 4시 10분(KST = 19:10 UTC)에 보존 기간이 지난 행사 삭제
+--    단기(7일 이하)는 종료 1일 뒤, 장기는 종료 7일 뒤, 상설·무기한은 14일 동안 수집되지 않을 때.
+--    규칙은 마이그레이션 20261207000000_events_retention.sql 의 private.purge_events() 에 있다.
 select cron.schedule(
   'purge-events',
   '10 19 * * *',
-  $$ delete from public.events where source = 'seoul_culture' and end_date < current_date - 30; $$
+  $$ select private.purge_events(); $$
 );
 
 -- 확인 / 중지

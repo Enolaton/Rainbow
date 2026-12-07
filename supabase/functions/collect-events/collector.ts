@@ -9,7 +9,7 @@ export interface PlaceGeo {
   lng: number | null;
 }
 
-export type SavedEvent = EventRow & { area_cd: string | null };
+export type SavedEvent = EventRow & { area_cd: string | null; last_seen_at: string };
 
 export interface CollectEventsDeps {
   /** 1부터 시작하는 [start, end] 범위의 행사. 네트워크·API 오류는 throw. */
@@ -19,6 +19,8 @@ export interface CollectEventsDeps {
   saveRows(rows: SavedEvent[]): Promise<void>;
   /** 오늘(KST) 날짜 YYYY-MM-DD. 이보다 먼저 끝난 행사는 저장하지 않는다. */
   today(): string;
+  /** 이번 수집 시각. 저장하는 행사의 last_seen_at 이 된다(원본에서 사라진 행사를 가려내는 데 쓴다). */
+  now(): Date;
 }
 
 export interface CollectEventsOptions {
@@ -44,6 +46,7 @@ export async function collectEvents(
   { pageSize = 1000, concurrency = 3, retries = 1, maxDistanceM = 1500 }: CollectEventsOptions = {},
 ): Promise<CollectEventsResult> {
   const today = deps.today();
+  const seenAt = deps.now().toISOString();
   const result: CollectEventsResult = { apiTotal: 0, fetched: 0, ended: 0, invalid: 0, saved: 0, linked: 0, failedPages: [] };
   const byId = new Map<string, EventRow>();
 
@@ -90,7 +93,7 @@ export async function collectEvents(
   // 첫 페이지를 못 받았거나 일부 페이지가 실패해도, 받은 만큼은 저장한다(upsert 라 다음 회차에 이어서 채워진다).
   if (byId.size > 0) {
     const places = (await deps.loadPlaces()).filter((p) => p.lat !== null && p.lng !== null);
-    const rows: SavedEvent[] = [...byId.values()].map((r) => ({ ...r, area_cd: nearestArea(r, places, maxDistanceM) }));
+    const rows: SavedEvent[] = [...byId.values()].map((r) => ({ ...r, area_cd: nearestArea(r, places, maxDistanceM), last_seen_at: seenAt }));
     result.linked = rows.filter((r) => r.area_cd !== null).length;
     await deps.saveRows(rows);
     result.saved = rows.length;

@@ -90,6 +90,7 @@ function makeDeps(pages: Record<number, RawEvent[]>, total: number, failStarts: 
     loadPlaces: async () => [{ area_cd: "POI1", lat: 37.5446, lng: 127.0557 }],
     saveRows: async (rows) => void saved.push(rows),
     today: () => "2026-12-07",
+    now: () => new Date("2026-12-06T18:30:00Z"),
   };
   return { deps, saved, calls };
 }
@@ -113,6 +114,7 @@ test("끝난 행사와 잘못된 행을 빼고 저장하며 가까운 장소에 
   assert.equal(r.saved, 2);
   assert.equal(r.linked, 1);
   assert.deepEqual(saved[0].map((e) => [e.source_id, e.area_cd]), [["156277", "POI1"], ["4", null]]);
+  assert.ok(saved[0].every((e) => e.last_seen_at === "2026-12-06T18:30:00.000Z"));
 });
 
 test("여러 페이지를 받고 같은 행사가 겹치면 하나만 저장한다", async () => {
