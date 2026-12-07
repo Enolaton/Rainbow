@@ -60,7 +60,7 @@ export async function runRecommendation(requestId: string, opts: { force?: boole
 
   const { data: request } = await db
     .from("outing_requests")
-    .select("id, group_id, budget_band, purpose, status")
+    .select("id, group_id, budget_band, purpose, status, target_date")
     .eq("id", requestId)
     .maybeSingle();
   if (!request) return { ok: false, reason: "state" };
@@ -97,9 +97,53 @@ export async function runRecommendation(requestId: string, opts: { force?: boole
 
 type Db = NonNullable<ReturnType<typeof createAdminClient>>;
 
+export interface EventBrief {
+  title: string;
+  category: string | null;
+  venue: string | null;
+  is_free: boolean | null;
+  url: string | null;
+}
+
+export const EVENTS_PER_PLACE = 3;
+
+/**
+ * 장소별로 target_date 에 열리는 행사를 최대 EVENTS_PER_PLACE 개 찾는다. 키는 place_id.
+ * service role 은 RLS 를 건너뛰므로 공개된(is_published) 행사만, 다른 출처와 겹쳐 가려진(duplicate_of) 행사는 뺀다.
+ * 기간이 짧은 행사를 앞에 둔다(상설·장기 전시보다 그날 열리는 행사가 더 의미 있다).
+ */
+export async function eventsNear(
+  db: Db,
+  date: string,
+  targets: { place_id: number; area_cd: string | null }[],
+): Promise<Record<number, EventBrief[]>> {
+  const areas = targets.flatMap((t) => (t.area_cd ? [t.area_cd] : []));
+  if (areas.length === 0) return {};
+  const { data, error } = await db
+    .from("events")
+    .select("title, category, venue, is_free, url, area_cd, start_date, end_date")
+    .in("area_cd", areas)
+    .eq("is_published", true)
+    .is("duplicate_of", null)
+    .lte("start_date", date)
+    .gte("end_date", date);
+  if (error || !data) return {}; // 행사 조회 실패가 추천 자체를 막지 않게 한다
+  const out: Record<number, EventBrief[]> = {};
+  for (const t of targets) {
+    const rows = data
+      .filter((e) => e.area_cd === t.area_cd)
+      .map((e) => ({ e, span: Date.parse(e.end_date) - Date.parse(e.start_date) }))
+      .sort((a, b) => a.span - b.span || a.e.title.localeCompare(b.e.title, "ko"))
+      .slice(0, EVENTS_PER_PLACE)
+      .map(({ e }) => ({ title: e.title, category: e.category, venue: e.venue, is_free: e.is_free, url: e.url }));
+    if (rows.length > 0) out[t.place_id] = rows;
+  }
+  return out;
+}
+
 async function compute(
   db: Db,
-  request: { id: string; group_id: string; budget_band: number; purpose: string },
+  request: { id: string; group_id: string; budget_band: number; purpose: string; target_date: string },
   userIds: string[],
 ): Promise<string> {
   const [{ data: group }, { data: inputs }, { data: profiles }, { data: members }, { data: places }, { data: snaps }] =
@@ -108,7 +152,7 @@ async function compute(
       db.from("request_inputs").select("user_id, start_lat, start_lng, mood, travel_tolerance").eq("request_id", request.id),
       db.from("profiles").select("id, birth_year, likes, dislikes").in("id", userIds),
       db.from("group_members").select("user_id, likes, dislikes").eq("group_id", request.group_id).in("user_id", userIds),
-      db.from("places").select("id, area_nm, category, lat, lng, tags"),
+      db.from("places").select("id, area_cd, area_nm, category, lat, lng, tags"),
       db.from("latest_snapshots").select(
         "place_id, congest_lvl, cmrcl_age_rate, cmrcl_by_category, pay_cnt, pay_amt_min, pay_amt_max, temp, precipitation, precpt_type, pm10, pm25, air_idx, weather_alerts",
       ),
@@ -201,6 +245,13 @@ async function compute(
   const result = scorePlaces({ ...base, places: picked, travel });
   const top: Scored[] = result.ranked.slice(0, TOP_N);
 
+  // 추천된 곳 근처에서 그날 열리는 행사(점수에는 반영하지 않고 보여주기만 한다).
+  const events = await eventsNear(
+    db,
+    request.target_date,
+    top.map((t) => ({ place_id: t.place_id, area_cd: coords.get(t.place_id)?.area_cd ?? null })),
+  );
+
   // recommendations 는 그룹원 모두가 읽는다. 사람별 이동시간·출발지는 넣지 않고, 가장 오래 걸리는 사람의 시간만 남긴다.
   const { data: saved, error } = await db
     .from("recommendations")
@@ -215,6 +266,7 @@ async function compute(
       },
       result: {
         places: top,
+        events,
         meta: { weights: result.weights, adjustments: result.adjustments, used: result.used, excluded: result.excluded, travel_used: result.used.includes("D") },
       },
     })
