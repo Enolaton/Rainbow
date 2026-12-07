@@ -14,7 +14,7 @@ import {
   type Scored,
   type TravelMatrix,
 } from "./recommend.ts";
-import { parseTolerance } from "./travel.ts";
+import { estimateMinutes, haversineKm, parseTolerance } from "./travel.ts";
 import { createAdminClient } from "./supabase/admin.ts";
 
 /** 이동시간을 조회할 후보 수. 조회 수 = 후보 수 × 서로 다른 출발지 수라 카카오 일일 한도를 아끼려 작게 둔다. */
@@ -86,7 +86,8 @@ export async function runRecommendation(requestId: string, opts: { force?: boole
   }
 
   try {
-    const id = await compute(db, request, participants.map((p) => p.user_id));
+    const exclude = opts.force ? await previouslyRecommended(db, requestId) : new Set<number>();
+    const id = await compute(db, request, participants.map((p) => p.user_id), exclude);
     return { ok: true, recommendationId: id };
   } catch (e) {
     console.error("runRecommendation failed:", e instanceof Error ? e.message : "error");
@@ -96,6 +97,40 @@ export async function runRecommendation(requestId: string, opts: { force?: boole
 }
 
 type Db = NonNullable<ReturnType<typeof createAdminClient>>;
+
+/** 이 요청에서 지금까지 추천한 장소들. 다시 추천할 때 같은 곳이 또 나오지 않게 뺀다. */
+async function previouslyRecommended(db: Db, requestId: string): Promise<Set<number>> {
+  const { data } = await db.from("recommendations").select("result").eq("request_id", requestId);
+  const ids = new Set<number>();
+  for (const row of data ?? []) {
+    const places = (row.result as { places?: { place_id?: unknown }[] } | null)?.places ?? [];
+    for (const p of places) if (typeof p.place_id === "number") ids.add(p.place_id);
+  }
+  return ids;
+}
+
+/**
+ * 모든 후보 × 참여자의 이동시간을 직선거리로 어림한 표(estimateMinutes). 좌표가 없는 장소는 뺀다.
+ * 실제 경로 조회 전에 후보를 고르는 용도이고, 결과에 저장하지 않는다.
+ */
+export function estimateMatrix(
+  candidates: PlaceInfo[],
+  people: Person[],
+  startOf: Map<string, { lat: number; lng: number }>,
+  coords: Map<number, { lat: number | null; lng: number | null }>,
+): TravelMatrix {
+  const out: TravelMatrix = {};
+  for (const place of candidates) {
+    const c = coords.get(place.id);
+    if (!c || c.lat === null || c.lng === null) continue;
+    out[place.id] = {};
+    for (const p of people) {
+      const s = startOf.get(p.id);
+      out[place.id][p.id] = s ? estimateMinutes(haversineKm(s, { lat: c.lat, lng: c.lng })) : null;
+    }
+  }
+  return out;
+}
 
 export interface EventBrief {
   title: string;
@@ -145,6 +180,7 @@ async function compute(
   db: Db,
   request: { id: string; group_id: string; budget_band: number; purpose: string; target_date: string },
   userIds: string[],
+  exclude: Set<number>,
 ): Promise<string> {
   const [{ data: group }, { data: inputs }, { data: profiles }, { data: members }, { data: places }, { data: snaps }] =
     await Promise.all([
@@ -222,27 +258,35 @@ async function compute(
     places: placeInfos,
   };
 
-  // 1차: 이동을 뺀 점수 상위 후보만 골라 이동시간을 조회한다(출발지가 같은 사람은 한 번만).
-  const picked = shortlist(base, SHORTLIST_SIZE);
-  const pairs = [...starts.entries()].flatMap(([key, from]) => picked.map((place) => ({ key, from, place })));
-  const minutes = await pool(pairs, async ({ from, place }) => {
-    const c = coords.get(place.id)!;
-    const r = await travelTime(from, { lat: c.lat as number, lng: c.lng as number });
-    return r?.minutes ?? null;
-  });
-  const byStart = new Map<string, Map<number, number | null>>();
-  pairs.forEach((pair, i) => {
-    if (!byStart.has(pair.key)) byStart.set(pair.key, new Map());
-    byStart.get(pair.key)!.set(pair.place.id, minutes[i]);
-  });
-  const travel: TravelMatrix = {};
-  for (const place of picked) {
-    travel[place.id] = {};
-    for (const p of people) travel[place.id][p.id] = byStart.get(startOfPerson.get(p.id)!)?.get(place.id) ?? null;
-  }
+  const startCoords = new Map(people.map((p) => [p.id, starts.get(startOfPerson.get(p.id)!)!]));
+  const rank = async (candidates: PlaceInfo[]) => {
+    // 1차: 직선거리로 어림한 이동시간을 넣고 점수 상위 후보만 골라 실제 이동시간을 조회한다(출발지가 같은 사람은 한 번만).
+    // 어림값 없이 고르면 이동 조건에 걸려 최종 후보가 3곳보다 적게 남는 일이 잦다.
+    const estimate = estimateMatrix(candidates, people, startCoords, coords);
+    const picked = shortlist({ ...base, places: candidates, travel: estimate }, SHORTLIST_SIZE);
+    const pairs = [...starts.entries()].flatMap(([key, from]) => picked.map((place) => ({ key, from, place })));
+    const minutes = await pool(pairs, async ({ from, place }) => {
+      const c = coords.get(place.id)!;
+      const r = await travelTime(from, { lat: c.lat as number, lng: c.lng as number });
+      return r?.minutes ?? null;
+    });
+    const byStart = new Map<string, Map<number, number | null>>();
+    pairs.forEach((pair, i) => {
+      if (!byStart.has(pair.key)) byStart.set(pair.key, new Map());
+      byStart.get(pair.key)!.set(pair.place.id, minutes[i]);
+    });
+    const travel: TravelMatrix = {};
+    for (const place of picked) {
+      travel[place.id] = {};
+      for (const p of people) travel[place.id][p.id] = byStart.get(startOfPerson.get(p.id)!)?.get(place.id) ?? null;
+    }
+    // 2차: 후보에 실제 이동 항목까지 넣어 최종 순위를 낸다.
+    return scorePlaces({ ...base, places: picked, travel });
+  };
 
-  // 2차: 후보에 이동 항목까지 넣어 최종 순위를 낸다.
-  const result = scorePlaces({ ...base, places: picked, travel });
+  // 다시 추천이면 이전에 추천한 곳은 빼고 고른다. 빼고 나서 3곳이 안 되면 제외 없이 다시 고른다.
+  let result = await rank(exclude.size > 0 ? placeInfos.filter((p) => !exclude.has(p.id)) : placeInfos);
+  if (exclude.size > 0 && result.ranked.length < TOP_N) result = await rank(placeInfos);
   const top: Scored[] = result.ranked.slice(0, TOP_N);
 
   // 추천된 곳 근처에서 그날 열리는 행사(점수에는 반영하지 않고 보여주기만 한다).
