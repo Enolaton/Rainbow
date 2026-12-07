@@ -92,4 +92,6 @@ supabase secrets set SEOUL_API_KEY=<키> COLLECTOR_SECRET=<임의의 긴 문자�
 | `collector.ts` | 페이지 호출·필터·장소 연결·저장 |
 | `index.ts` | Deno 진입점(인증, 환경 연결). 로직 없음 |
 
+보존: 기간 7일 이하는 종료 1일 뒤, 8일 이상은 종료 7일 뒤에 지운다. 기간이 730일을 넘거나 종료일이 2년 이상 뒤인 상설 행사는 종료일을 믿지 않고, 외부 수집 행사는 14일 동안 수집되지 않으면(`last_seen_at`) 원본에서 사라진 것으로 보고 지운다(`private.purge_events()`).
+
 배포와 스케줄은 `supabase/cron/events.sql` 의 안내를 따른다. 시크릿은 `collect-citydata` 와 같다. 콘서트(KOPIS)나 팝업은 이 API 에 거의 없어 별도 수집이 필요하다.
