@@ -1,7 +1,10 @@
 import { PART_LABEL, type PartKey, type Scored, type WeightAdjustment } from "@/lib/recommend";
+import type { EventBrief } from "@/lib/recommend-run";
 
 export interface RecommendationResult {
   places: Scored[];
+  /** place_id → 그날 근처에서 열리는 행사. 예전에 저장된 결과에는 없다. */
+  events?: Record<number, EventBrief[]>;
   meta?: { used?: PartKey[]; travel_used?: boolean; adjustments?: WeightAdjustment[] };
 }
 
@@ -57,6 +60,27 @@ export function RecommendationCards({ result, votes, headcount }: { result: Reco
                 <li key={r}>{r}</li>
               ))}
             </ul>
+          )}
+          {(result.events?.[p.place_id] ?? []).length > 0 && (
+            <div className="mt-2 text-sm">
+              <p className="text-xs text-zinc-500">이 날 근처에서 열리는 행사</p>
+              <ul className="mt-1 list-disc pl-5">
+                {result.events![p.place_id].map((e) => (
+                  <li key={e.title}>
+                    {e.url ? (
+                      <a href={e.url} target="_blank" rel="noopener noreferrer" className="underline">
+                        {e.title}
+                      </a>
+                    ) : (
+                      e.title
+                    )}
+                    <span className="text-xs text-zinc-500">
+                      {[e.category, e.is_free === true ? "무료" : null].filter(Boolean).map((s) => ` · ${s}`).join("")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           <dl className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-500">
             {(Object.keys(p.parts) as PartKey[]).map((k) => (

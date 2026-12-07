@@ -159,7 +159,15 @@ supabase secrets set SEOUL_API_KEY=<키> COLLECTOR_SECRET=<임의의 긴 문자�
 | `dedupe-events` | 04:20 | 출처가 다른 같은 행사 묶기 | `events.sql` |
 | `purge-cron-history` | 04:30 | 7일 지난 pg_cron 실행 기록 삭제 | `maintenance.sql` |
 
-수집한 행사는 아직 앱 화면과 추천 계산에서 쓰지 않는다(수집·정리까지만 끝난 상태).
+## 추천 결과에 행사 표시
+
+추천을 계산할 때(`src/lib/recommend-run.ts` 의 `eventsNear`) 추천된 3곳 각각에 대해 요청 날짜(`target_date`)에 열리는 행사를 찾아 `recommendations.result.events`(place_id → 행사 목록)에 저장하고, 결과 카드에 "이 날 근처에서 열리는 행사"로 보여 준다.
+
+- 연결 기준은 `events.area_cd`(수집 때 1.5 km 안 가장 가까운 장소로 연결한 값)다. 연결이 안 된 행사(약 190건)는 나오지 않는다.
+- service role 은 RLS 를 건너뛰므로 `is_published` 이고 `duplicate_of` 가 비어 있는 행사만 직접 걸러 조회한다.
+- 기간이 짧은 행사를 앞에 두고 장소마다 3개까지만 담는다. 상설·장기 전시보다 그날 열리는 행사가 더 의미 있다.
+- 점수에는 반영하지 않는다. 행사 유무로 순위를 바꾸려면 "새로운 경험" 기분이나 놀거리 목적과 묶는 규칙이 필요한데, 근거 데이터가 쌓인 뒤에 정한다.
+- 행사 조회가 실패해도 추천은 그대로 저장한다. 이 기능 이전에 저장된 결과에는 `events` 가 없어 행사 영역이 나오지 않는다.
 
 ## DB 점검
 
