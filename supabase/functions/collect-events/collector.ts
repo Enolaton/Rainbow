@@ -1,15 +1,11 @@
 // 서울시 문화행사 정보를 페이지 단위로 받아 아직 끝나지 않은 행사만 events 에 저장한다.
 // 네트워크·DB 접근은 deps 로 주입받는다 → Node 테스트에서 가짜로 바꿔 끼울 수 있다.
 
-import { toEventRow, type EventPage, type EventRow } from "./parse.ts";
+import { nearestArea, type PlaceGeo, type SavedEvent } from "../_shared/events.ts";
+import { toEventRow, type EventPage } from "./parse.ts";
 
-export interface PlaceGeo {
-  area_cd: string;
-  lat: number | null;
-  lng: number | null;
-}
-
-export type SavedEvent = EventRow & { area_cd: string | null; last_seen_at: string };
+export { distanceM, nearestArea } from "../_shared/events.ts";
+export type { PlaceGeo, SavedEvent };
 
 export interface CollectEventsDeps {
   /** 1부터 시작하는 [start, end] 범위의 행사. 네트워크·API 오류는 throw. */
@@ -99,28 +95,4 @@ export async function collectEvents(
     result.saved = rows.length;
   }
   return result;
-}
-
-/** 좌표가 있고 maxDistanceM 안에 장소가 있으면 가장 가까운 장소의 area_cd. */
-export function nearestArea(e: { lat: number | null; lng: number | null }, places: PlaceGeo[], maxDistanceM: number): string | null {
-  if (e.lat === null || e.lng === null) return null;
-  let best: string | null = null;
-  let bestD = maxDistanceM;
-  for (const p of places) {
-    const d = distanceM(e.lat, e.lng, p.lat as number, p.lng as number);
-    if (d <= bestD) {
-      best = p.area_cd;
-      bestD = d;
-    }
-  }
-  return best;
-}
-
-/** 두 좌표 사이의 거리(미터, 하버사인). */
-export function distanceM(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const rad = Math.PI / 180;
-  const dLat = (lat2 - lat1) * rad;
-  const dLng = (lng2 - lng1) * rad;
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2;
-  return 2 * 6_371_000 * Math.asin(Math.sqrt(a));
 }

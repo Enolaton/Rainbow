@@ -8,7 +8,11 @@
 //
 // 이 파일은 Deno(Edge Function)와 Node(테스트) 양쪽에서 쓰므로 런타임 전용 API 를 쓰지 않는다.
 
+import type { EventRow } from "../_shared/events.ts";
+
 /** 서울시 API 가 돌려준 오류 코드(INFO-200, ERROR-500 등)나 응답 형식 오류. */
+export type { EventRow };
+
 export class EventApiError extends Error {
   readonly code: string;
   constructor(code: string, message: string) {
@@ -36,23 +40,6 @@ export interface RawEvent {
   [key: string]: unknown;
 }
 
-export interface EventRow {
-  source: "seoul_culture";
-  source_id: string;
-  title: string;
-  category: string | null;
-  venue: string | null;
-  start_date: string;
-  end_date: string;
-  time_text: string | null;
-  lat: number | null;
-  lng: number | null;
-  is_free: boolean | null;
-  price_text: string | null;
-  target_audience: string | null;
-  url: string | null;
-  image_url: string | null;
-}
 
 export interface EventPage {
   total: number;
