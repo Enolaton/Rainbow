@@ -150,6 +150,18 @@ export async function voteAction(recommendationId: string, choice: number, group
   redirect(here);
 }
 
+/** 다녀온 뒤 평가(1 좋았어요, -1 별로예요). 바꿀 수 있다. 참여자·확정·날짜 검증은 DB 함수가 한다. */
+export async function rateAction(recommendationId: string, rating: number, groupId: string, requestId: string): Promise<void> {
+  if (!isUuid(recommendationId) || !isUuid(groupId) || !isUuid(requestId) || (rating !== 1 && rating !== -1)) return;
+  const here = `/groups/${groupId}/requests/${requestId}`;
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) redirect(`/login?next=${encodeURIComponent(here)}`);
+  const { error } = await supabase.rpc("rate_outing", { p_recommendation_id: recommendationId, p_rating: rating });
+  if (error && error.code !== "P0001" && error.code !== "P0002") console.error("rate_outing failed:", error.code);
+  redirect(here);
+}
+
 export type NearbyState = { items: Nearby[]; error?: string };
 
 /** 고른 추천 장소 주변의 식당·카페. 장소 좌표는 서버가 DB 에서 읽고, 로그인한 그룹원만 쓸 수 있다. */
