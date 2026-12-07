@@ -105,3 +105,16 @@ supabase secrets set SEOUL_API_KEY=<키> COLLECTOR_SECRET=<임의의 긴 문자�
 - **KOPIS 는 요청이 몰리면 HTTP 400 으로 거부한다.** 동시 8개에서 82%, 순차 호출에서 0% 였다. 그래서 동시 2개, 호출 사이 0.12초, 실패 시 대기 후 재시도로 받는다. 기본 요청 도구의 User-Agent 도 400 으로 거부하므로 브라우저 형태의 값을 보낸다.
 - 한 번에 상세를 받는 새 공연은 250건까지(약 1분). 첫 수집은 여러 번 나눠 호출해야 모두 채워지고, 이후에는 하루 새 공연만 채운다.
 - 공통 코드(`EventRow`, 가까운 장소 연결)는 `supabase/functions/_shared/events.ts` 에 있다.
+
+배포와 스케줄은 `supabase/cron/kopis.sql` 의 안내를 따른다(시크릿 `KOPIS_API_KEY`).
+
+## 관광 행사 수집 (TourAPI)
+
+`supabase/functions/collect-tourapi/` 가 한국관광공사 국문 관광정보 서비스(KorService2)의 `searchFestival2` 로 서울 행사(`lDongRegnCd=11`)를 받아 `events` 에 저장한다(`source = 'tourapi'`). 출처: 한국관광공사. 서비스 화면에 출처를 표기해야 한다.
+
+- 응답에 좌표(`mapx` 경도, `mapy` 위도)가 있어 추가 호출 없이 한 번에 끝난다. 서울 행사 약 190건 중 끝나지 않은 것은 수십 건이다.
+- 인증키는 data.go.kr 의 일반 인증키를 `TOURAPI_KEY` 로 쓴다(디코딩 값을 그대로 넣으면 URL 인코딩은 코드가 한다).
+- 시작일 조건이 "그 날 이후 진행 중"이 아니라서 1년 전부터 요청한 뒤 종료일로 거른다.
+- 운영에 쓰려면 data.go.kr 에서 활용 사례 등록이 필요할 수 있다.
+
+배포와 스케줄은 `supabase/cron/tourapi.sql` 의 안내를 따른다.
