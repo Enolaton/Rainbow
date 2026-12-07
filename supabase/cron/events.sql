@@ -35,6 +35,14 @@ select cron.schedule(
   $$ select private.purge_events(); $$
 );
 
+-- 3) 매일 새벽 4시 20분(KST = 19:20 UTC), 수집기(3:30 ~ 4:00)가 끝난 뒤 출처가 다른 같은 행사를 하나로 묶는다.
+--    규칙은 마이그레이션 20261208000000_events_dedupe.sql 의 private.dedupe_events() 에 있다.
+select cron.schedule(
+  'dedupe-events',
+  '20 19 * * *',
+  $$ select private.dedupe_events(); $$
+);
+
 -- 확인 / 중지
 --   select jobid, jobname, schedule, active from cron.job;
 --   select * from cron.job_run_details order by start_time desc limit 10;

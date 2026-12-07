@@ -118,3 +118,12 @@ supabase secrets set SEOUL_API_KEY=<키> COLLECTOR_SECRET=<임의의 긴 문자�
 - 운영에 쓰려면 data.go.kr 에서 활용 사례 등록이 필요할 수 있다.
 
 배포와 스케줄은 `supabase/cron/tourapi.sql` 의 안내를 따른다.
+
+## 출처가 다른 같은 행사 묶기
+
+서울시 문화행사, KOPIS, TourAPI 가 같은 행사를 각자 올리는 경우가 있어(마포아트센터 청소년극 페스티벌, 서울라이트 등) `private.dedupe_events()` 가 하나만 보이게 한다. 원본은 지우지 않고 `events.duplicate_of` 에 대표 행사의 id 를 적으며, 공개 조회(RLS)는 `duplicate_of` 가 비어 있는 행사만 돌려준다.
+
+- 같은 행사로 보는 조건: 출처가 다르고, 기간이 겹치고, 장소가 500m 안이며, 제목에서 글자·숫자만 남겼을 때 한쪽이 다른 쪽에 들어 있다(짧은 쪽 6자 이상). 좌표가 없는 행사는 비교하지 않는다.
+- 대표 우선순위: manual > kopis > seoul_culture > tourapi. KOPIS 가 가격·시간·연령 정보가 가장 풍부하다.
+- 매번 전체를 다시 계산하므로 몇 번을 실행해도 같고, 대표가 삭제되면 다음 실행에서 가려졌던 쪽이 다시 보인다. 수집기는 `duplicate_of` 를 건드리지 않는다.
+- 2026-12-07 운영 데이터 기준 1,415건 중 38건이 묶였다(서울시↔KOPIS 대부분, 서울시↔TourAPI 일부). 스케줄은 `supabase/cron/events.sql` 의 3) 이다.
