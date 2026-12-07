@@ -397,9 +397,13 @@ export function scorePlaces(input: EngineInput): EngineResult {
   return { ranked, weights, adjustments, used, excluded };
 }
 
-/** 이동시간을 구할 후보 장소: 이동을 뺀 점수 상위 k곳. API 호출 수를 줄이려는 1차 선별이다. */
+/**
+ * 이동시간을 구할 후보 장소: 점수 상위 k곳. API 호출 수를 줄이려는 1차 선별이다.
+ * input.travel 에 직선거리로 어림한 시간(estimateMinutes)을 넣으면 너무 먼 곳이 미리 빠지고 이동 점수도 반영돼,
+ * 정작 이동 조건 때문에 최종 후보가 3곳보다 적게 남는 일이 줄어든다.
+ */
 export function shortlist(input: EngineInput, k: number): PlaceInfo[] {
-  const { ranked } = scorePlaces({ ...input, travel: undefined });
+  const { ranked } = scorePlaces(input);
   const byId = new Map(input.places.map((p) => [p.id, p]));
   return ranked.slice(0, k).map((r) => byId.get(r.place_id)!);
 }

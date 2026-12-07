@@ -47,7 +47,18 @@ export function travelScore(fits: readonly TravelFit[]): number {
   return sum / fits.length;
 }
 
-/** 두 점 사이 직선거리(km). 이동시간 추정에는 쓰지 않고, 도보 조회가 필요한 거리인지 가르는 데만 쓴다. */
+/**
+ * 직선거리(km)로 어림한 이동시간(분)의 하한. 1km 당 1.2분은 어떤 대중교통·도보보다 빨라서 실제 시간보다 길게 나오지 않는다.
+ * 카카오 경로를 부르기 전에 후보를 고를 때만 쓴다(너무 먼 곳을 일찍 거르고, 이동 점수를 어림해 순위에 반영).
+ * 실제 시간이 아니므로 결과에 보여주거나 저장하지 않는다.
+ */
+export const ESTIMATE_MIN_PER_KM = 1.2;
+
+export function estimateMinutes(km: number): number {
+  return Math.round(km * ESTIMATE_MIN_PER_KM);
+}
+
+/** 두 점 사이 직선거리(km). 이동시간 계산에는 쓰지 않고, 도보 조회가 필요한 거리인지 가르거나 후보를 고를 때 어림하는 데 쓴다. */
 export function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const rad = (d: number) => (d * Math.PI) / 180;
   const dLat = rad(b.lat - a.lat);

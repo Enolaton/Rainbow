@@ -51,3 +51,35 @@ test("조회에 실패해도 빈 결과를 돌려준다", async () => {
   assert.deepEqual(await eventsNear(fakeDb(null), "2026-12-07", [{ place_id: 1, area_cd: "POI1" }]), {});
   assert.deepEqual(await eventsNear(fakeDb([]), "2026-12-07", [{ place_id: 1, area_cd: null }]), {});
 });
+
+// ---- 후보 선별용 이동 어림
+
+import { estimateMatrix } from "./recommend-run.ts";
+import { estimateMinutes } from "./travel.ts";
+import { shortlist, type PlaceInfo, type Person } from "./recommend.ts";
+
+const mk = (id: number): PlaceInfo => ({
+  id, name: `p${id}`, category: "발달상권", tags: [], congest_lvl: "여유", cmrcl_age_rate: { "20": 10 }, cmrcl_by_category: null,
+  pay_cnt: null, pay_amt_min: null, pay_amt_max: null, temp: null, precipitation: null, precpt_type: null, pm10: null, pm25: null, air_idx: null, weather_alerts: null,
+});
+const person = (id: string, tolerance: Person["tolerance"]): Person => ({ id, age_band: "20", likes: [], dislikes: [], mood: "new", tolerance });
+
+test("직선거리 어림은 1km 당 1.2분이고 좌표 없는 장소는 뺀다", () => {
+  assert.equal(estimateMinutes(10), 12);
+  assert.equal(estimateMinutes(0), 0);
+  const coords = new Map<number, { lat: number | null; lng: number | null }>([[1, { lat: 37.5, lng: 127 }], [2, { lat: null, lng: null }]]);
+  const m = estimateMatrix([mk(1), mk(2)], [person("a", "normal")], new Map([["a", { lat: 37.5, lng: 127 }]]), coords);
+  assert.equal(m[1].a, 0);
+  assert.equal(m[2], undefined);
+});
+
+test("어림한 이동시간을 넣으면 '적게' 허용을 넘는 먼 곳이 후보 선별에서 빠진다", () => {
+  // 6~8번은 출발지 바로 옆, 1~5번은 55km 이상 떨어져 있다(어림 66분 > 30분). 점수가 같으면 번호 순이라 어림이 없으면 먼 곳이 뽑힌다.
+  const all = [1, 2, 3, 4, 5, 6, 7, 8].map(mk);
+  const coords = new Map(all.map((p) => [p.id, { lat: p.id >= 6 ? 37.5 + p.id * 0.001 : 38 + p.id * 0.1, lng: 127 }]));
+  const people = [person("a", "little")];
+  const input = { groupType: "friends" as const, budgetBand: 2, purpose: "both" as const, people, places: all };
+  const est = estimateMatrix(all, people, new Map([["a", { lat: 37.5, lng: 127 }]]), coords);
+  assert.deepEqual(shortlist(input, 3).map((p) => p.id).sort(), [1, 2, 3]);
+  assert.deepEqual(shortlist({ ...input, travel: est }, 3).map((p) => p.id).sort(), [6, 7, 8]);
+});
