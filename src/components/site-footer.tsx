@@ -8,20 +8,22 @@ const link = "underline underline-offset-2";
 export function SiteFooter() {
   const [sgis, admdong, license] = DONG_ATTRIBUTION.links;
   return (
-    <footer className="mx-auto w-full max-w-md px-4 pb-10 pt-6 text-xs leading-relaxed text-zinc-500">
-      <div className="border-t border-zinc-200 pt-4 dark:border-zinc-800">
-        <p className="font-medium text-zinc-600 dark:text-zinc-400">{SERVICE_NAME}</p>
-        <nav className="mt-1 flex flex-wrap gap-x-3 gap-y-1" aria-label="서비스 정보">
-          <Link href="/privacy" className={link}>개인정보처리방침</Link>
-          {CONTACT_EMAIL ? (
-            <a href={`mailto:${CONTACT_EMAIL}`} className={link}>문의하기</a>
-          ) : (
-            <span>문의 이메일 준비 중</span>
-          )}
-        </nav>
-        <details className="mt-3">
-          <summary className="cursor-pointer select-none">데이터 출처</summary>
-          <ul className="mt-2 list-disc space-y-1 pl-4">
+    <footer className="mx-auto w-full max-w-3xl px-4 pb-10 pt-6 text-xs leading-relaxed text-zinc-500">
+      <div className="border-t border-zinc-200 pt-4 dark:border-zinc-800 md:flex md:gap-10">
+        <div className="md:w-48 md:shrink-0">
+          <p className="font-medium text-zinc-600 dark:text-zinc-400">{SERVICE_NAME}</p>
+          <nav className="mt-1 flex flex-wrap gap-x-3 gap-y-1" aria-label="서비스 정보">
+            <Link href="/privacy" className={link}>개인정보처리방침</Link>
+            {CONTACT_EMAIL ? (
+              <a href={`mailto:${CONTACT_EMAIL}`} className={link}>문의하기</a>
+            ) : (
+              <span>문의 이메일 준비 중</span>
+            )}
+          </nav>
+        </div>
+        <section className="mt-3 md:mt-0" aria-label="데이터 출처">
+          <h2 className="font-medium text-zinc-600 dark:text-zinc-400">데이터 출처</h2>
+          <ul className="mt-1 list-disc space-y-1 pl-4">
             <li>
               날씨·혼잡도·카드 소비 등 실시간 도시데이터: 서울 열린데이터광장(
               <a href="https://data.seoul.go.kr" target="_blank" rel="noopener noreferrer" className={link}>data.seoul.go.kr</a>)
@@ -35,7 +37,7 @@ export function SiteFooter() {
               <a href={license.href} target="_blank" rel="noopener noreferrer" className={link}>{license.label}</a>로 배포한 자료를 바탕으로, 동마다 대표 좌표만 추출해 사용했습니다.
             </li>
           </ul>
-        </details>
+        </section>
       </div>
     </footer>
   );
