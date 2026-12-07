@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import type { PublicMember } from "@/lib/groups";
-import { budgetLabel, isUuid, MEALS, mealsLabel, moodLabel, purposeLabel } from "@/lib/outings";
+import { budgetLabel, isUuid, MEALS, mealsLabel, moodLabel, purposeLabel, todayKst } from "@/lib/outings";
 import { RecommendationCards, type RecommendationResult } from "@/components/recommendation-cards";
 import { createClient } from "@/lib/supabase/server";
 import { toleranceLabel } from "@/lib/travel";
@@ -10,7 +10,7 @@ import { ConditionForm } from "./condition-form";
 import { RequestLive } from "./live";
 import { OutingBuilder } from "./outing-builder";
 import { ShareButton } from "./share-button";
-import { retryRecommendation, voteAction } from "../actions";
+import { rateAction, retryRecommendation, voteAction } from "../actions";
 
 const STATUS_LABEL: Record<string, string> = {
   collecting: "조건을 받는 중",
@@ -70,7 +70,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   const recResult = rec?.result as RecommendationResult | undefined;
 
   const [{ data: voteRows }, { data: itemRows }] = await Promise.all([
-    rec ? supabase.from("votes").select("user_id, choice").eq("recommendation_id", rec.id) : Promise.resolve({ data: [] }),
+    rec ? supabase.from("votes").select("user_id, choice, rating").eq("recommendation_id", rec.id) : Promise.resolve({ data: [] }),
     request.status === "confirmed"
       ? supabase.from("outing_items").select("position, kind, name, address, url").eq("request_id", rid).order("position")
       : Promise.resolve({ data: [] }),
@@ -78,6 +78,10 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   const counts = new Map<number, number>();
   for (const v of voteRows ?? []) if (v.choice) counts.set(v.choice, (counts.get(v.choice) ?? 0) + 1);
   const myVote = (voteRows ?? []).find((v) => v.user_id === myId)?.choice ?? null;
+  const ratingOf = (v: number) => (voteRows ?? []).filter((r) => r.rating === v).length;
+  const myRating = (voteRows ?? []).find((v) => v.user_id === myId)?.rating ?? null;
+  // 서울 기준 오늘이 나들이 날짜 이후이고 일정이 확정됐으면 평가할 수 있다.
+  const canRate = Boolean(rec) && iAmParticipant && request.status === "confirmed" && request.target_date <= todayKst();
   const canVote = Boolean(rec) && iAmParticipant && request.status === "recommended";
   const isCreator = request.created_by === myId;
   const mealOptions = MEALS.filter((m) => (request.meals as string[]).includes(m.value));
@@ -182,6 +186,30 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
               </li>
             ))}
           </ol>
+        </section>
+      )}
+
+      {rec && canRate && (
+        <section className="w-full text-left">
+          <h2 className="mb-2 text-sm font-medium">다녀오셨나요?</h2>
+          <div className="flex items-center gap-2">
+            {([[1, "좋았어요"], [-1, "별로예요"]] as const).map(([value, label]) => (
+              <form key={value} action={rateAction.bind(null, rec.id, value, id, rid)}>
+                <button
+                  type="submit"
+                  className={`rounded-md border px-3 py-1.5 text-sm ${myRating === value ? "border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-900" : "border-zinc-300 dark:border-zinc-700"}`}
+                >
+                  {label}
+                  {myRating === value ? " ✓" : ""}
+                </button>
+              </form>
+            ))}
+          </div>
+          {(ratingOf(1) > 0 || ratingOf(-1) > 0) && (
+            <p className="mt-2 text-xs text-zinc-500">
+              좋았어요 {ratingOf(1)} · 별로예요 {ratingOf(-1)}
+            </p>
+          )}
         </section>
       )}
 
