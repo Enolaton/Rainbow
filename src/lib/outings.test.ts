@@ -38,6 +38,8 @@ test("요청: 정상 입력이면 만든 사람이 항상 포함되고 중복이
   assert.ok(r.ok);
   assert.deepEqual(r.value, {
     target_date: "2026-12-12",
+    start_hour: null,
+    end_hour: null,
     budget_band: 2,
     purposes: [],
     meals: ["lunch", "dinner", "cafe", "drink"], // 끼니는 묻지 않고 전체를 넣는다
@@ -146,4 +148,21 @@ test("라벨과 uuid 확인", () => {
   assert.equal(purposesLabel(null), "골고루");
   assert.ok(isUuid(A));
   assert.ok(!isUuid("abc"));
+});
+
+test("요청: 시작·종료 시각은 비워 둘 수 있고, 넣으면 정시로 받는다", () => {
+  const none = parseRequestForm(form({ ...okRequest, start_hour: "", end_hour: "" }), [A], A, NOW);
+  assert.ok(none.ok && none.value.start_hour === null && none.value.end_hour === null);
+  const both = parseRequestForm(form({ ...okRequest, start_hour: "14", end_hour: "18" }), [A], A, NOW);
+  assert.ok(both.ok && both.value.start_hour === 14 && both.value.end_hour === 18);
+  const bad = parseRequestForm(form({ ...okRequest, start_hour: "18", end_hour: "14" }), [A], A, NOW);
+  assert.ok(!bad.ok && bad.errors.end_hour);
+});
+
+test("요청: 날짜가 오늘이면 지금 이후 시각만 받는다 (NOW = 00:30 → 1시부터)", () => {
+  const today = { ...okRequest, target_date: "2026-12-07" };
+  assert.ok(!parseRequestForm(form({ ...today, start_hour: "0" }), [A], A, NOW).ok);
+  assert.ok(parseRequestForm(form({ ...today, start_hour: "1" }), [A], A, NOW).ok);
+  // 다른 날짜는 이른 시각도 괜찮다
+  assert.ok(parseRequestForm(form({ ...okRequest, start_hour: "0" }), [A], A, NOW).ok);
 });

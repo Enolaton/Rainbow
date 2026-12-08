@@ -46,6 +46,8 @@ export async function createRequest(_prev: RequestFormState, form: FormData): Pr
   const { data: requestId, error } = await supabase.rpc("create_outing_request", {
     p_group_id: groupId,
     p_target_date: parsed.value.target_date,
+    p_start_hour: parsed.value.start_hour,
+    p_end_hour: parsed.value.end_hour,
     p_budget_band: parsed.value.budget_band,
     p_purposes: parsed.value.purposes,
     p_meals: parsed.value.meals,

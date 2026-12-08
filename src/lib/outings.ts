@@ -2,6 +2,7 @@
 // 같은 규칙을 DB 함수(create_outing_request, submit_request_input)가 다시 검증한다. 최종 방어선은 DB 다.
 
 import { BUDGET_BANDS } from "./profile.ts";
+import { nowHourKst, parseHours } from "./time-window.ts";
 import { parseTolerance, type Tolerance } from "./travel.ts";
 
 /** 그날의 기분. DB 함수 submit_request_input 의 허용 값과 같아야 한다. */
@@ -86,6 +87,9 @@ function text(form: FormData, key: string): string {
 
 export interface RequestInput {
   target_date: string;
+  /** 만남 시작·종료 시각(정시). null = 미정. */
+  start_hour: number | null;
+  end_hour: number | null;
   budget_band: number;
   purposes: Purpose[];
   meals: Meal[];
@@ -113,6 +117,10 @@ export function parseRequestForm(
     errors.target_date = `오늘부터 ${MAX_DAYS_AHEAD}일 안의 날짜를 골라 주세요.`;
   }
 
+  // 시각은 정시 단위, 둘 다 비워 둘 수 있다. 날짜가 오늘이면 지금 이후만 받는다.
+  const hours = parseHours(text(form, "start_hour"), text(form, "end_hour"), target_date === today, nowHourKst(now));
+  if (!hours.ok) Object.assign(errors, hours.errors);
+
   const budgetText = text(form, "budget_band");
   const budget_band = Number(budgetText);
   if (!BUDGET_BANDS.some((b) => String(b.value) === budgetText)) errors.budget_band = "예산을 골라 주세요.";
@@ -129,7 +137,9 @@ export function parseRequestForm(
   if (Object.keys(errors).length > 0) return { ok: false, errors };
   // 끼니는 요청 때 묻지 않는다. 일정을 짤 때 식당·카페를 자유롭게 담으므로 DB 에는 전체를 넣어 둔다.
   const meals = MEALS.map((m) => m.value);
-  return { ok: true, value: { target_date, budget_band, purposes, meals, member_ids } };
+  const start_hour = hours.ok ? hours.start : null;
+  const end_hour = hours.ok ? hours.end : null;
+  return { ok: true, value: { target_date, start_hour, end_hour, budget_band, purposes, meals, member_ids } };
 }
 
 export interface ConditionInput {

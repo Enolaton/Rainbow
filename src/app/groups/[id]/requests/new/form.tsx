@@ -7,6 +7,7 @@ import { BUDGET_BANDS } from "@/lib/profile";
 import { createRequest, type RequestFormState } from "../actions";
 
 const initial: RequestFormState = { errors: {}, values: {} };
+const range = (from: number, to: number) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
 const field = "w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 dark:border-zinc-700";
 const chip =
   "cursor-pointer rounded-lg border border-zinc-300 px-3 py-3 text-center text-sm has-[:checked]:border-zinc-900 has-[:checked]:bg-zinc-900 has-[:checked]:text-white dark:border-zinc-700 dark:has-[:checked]:border-white dark:has-[:checked]:bg-white dark:has-[:checked]:text-zinc-900";
@@ -17,6 +18,7 @@ export function RequestForm({
   myId,
   minDate,
   maxDate,
+  nowHour,
   defaultBudget,
 }: {
   groupId: string;
@@ -24,6 +26,8 @@ export function RequestForm({
   myId: string;
   minDate: string;
   maxDate: string;
+  /** 지금 한국 시각의 '시'. 오늘 날짜를 고르면 이 시각 이후만 고를 수 있다. */
+  nowHour: number;
   defaultBudget: string;
 }) {
   const [state, action, pending] = useActionState(createRequest, initial);
@@ -34,6 +38,12 @@ export function RequestForm({
   // 처음에는 모두 선택. 오류로 되돌아왔을 때는 사용자가 고른 그대로 보여 준다.
   const picked = fresh ? members.map((m) => m.user_id) : list("member_ids");
   const [purposes, setPurposes] = useState<string[]>(() => list("purposes"));
+  const [date, setDate] = useState(() => str("target_date"));
+  const [startHour, setStartHour] = useState(() => str("start_hour"));
+  // 오늘이면 지금 '시' 이후만, 종료는 시작보다 늦은 시각만 고를 수 있다.
+  const firstHour = date === minDate ? nowHour + 1 : 0;
+  const startOptions = range(firstHour, 23);
+  const endOptions = range(Math.max(firstHour, startHour === "" ? 1 : Number(startHour) + 1, 1), 24);
   const err = (k: string) =>
     errors[k] ? (
       <p role="alert" className="mt-1 text-sm text-red-600">
@@ -47,8 +57,41 @@ export function RequestForm({
 
       <div>
         <label htmlFor="target_date" className="mb-1 block text-sm font-medium">날짜 *</label>
-        <input id="target_date" name="target_date" type="date" required min={minDate} max={maxDate} defaultValue={str("target_date")} className={field} />
+        <input id="target_date" name="target_date" type="date" required min={minDate} max={maxDate} value={date} onChange={(e) => setDate(e.target.value)} className={field} />
         {err("target_date")}
+      </div>
+
+      <div>
+        <p className="mb-1 block text-sm font-medium">만나는 시간</p>
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label htmlFor="start_hour" className="mb-1 block text-xs text-zinc-500">시작</label>
+            <select
+              id="start_hour"
+              name="start_hour"
+              value={startHour}
+              onChange={(e) => setStartHour(e.target.value)}
+              className={field}
+            >
+              <option value="">미정</option>
+              {startOptions.map((h) => (
+                <option key={h} value={h}>{h}시</option>
+              ))}
+            </select>
+            {err("start_hour")}
+          </div>
+          <div>
+            <label htmlFor="end_hour" className="mb-1 block text-xs text-zinc-500">종료</label>
+            <select id="end_hour" name="end_hour" defaultValue={str("end_hour")} key={`end-${startHour}-${date === minDate}`} className={field}>
+              <option value="">미정</option>
+              {endOptions.map((h) => (
+                <option key={h} value={h}>{h === 24 ? "24시(자정)" : `${h}시`}</option>
+              ))}
+            </select>
+            {err("end_hour")}
+          </div>
+        </div>
+        <p className="mt-1 text-xs text-zinc-500">정하지 않아도 돼요. 미정이면 낮 시간대(10~20시) 기준으로 혼잡도를 봐요.</p>
       </div>
 
       <div>

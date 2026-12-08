@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import type { PublicMember } from "@/lib/groups";
 import { addDays, isUuid, MAX_DAYS_AHEAD, todayKst } from "@/lib/outings";
+import { nowHourKst } from "@/lib/time-window";
 import { createClient } from "@/lib/supabase/server";
 import { RequestForm } from "./form";
 
@@ -37,6 +38,7 @@ async function NewRequestContent({ params }: { params: PageProps<"/groups/[id]/r
         myId={userData.user.id}
         minDate={today}
         maxDate={addDays(today, MAX_DAYS_AHEAD)}
+        nowHour={nowHourKst()}
         defaultBudget={profile?.budget_band ? String(profile.budget_band) : ""}
       />
       <Link href={`/groups/${id}`} className="text-sm text-zinc-500 underline">그룹으로 돌아가기</Link>
