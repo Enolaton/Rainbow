@@ -51,16 +51,26 @@ export function estimateCongestion(
   const dayValues = [...byDay.entries()].map(([day, xs]) => ({ day, v: mean(xs) }));
 
   const same = dayValues.filter((d) => target.dows.includes(dowOf(d.day)));
-  if (same.length === 0) return null;
+  return estimateFromDays(same, dayValues.length === 0 ? null : mean(dayValues.map((d) => d.v)), target.asOf);
+}
 
+/**
+ * 하루에 한 값으로 줄여 둔 기록(DB 함수 congestion_days 의 결과)에서 추정한다.
+ * same: 선택한 요일의 날별 값(v = 시각 구간 평균 단계 0~3), prior: 모든 요일의 날 평균(없으면 null).
+ */
+export function estimateFromDays(
+  same: { day: string; v: number }[],
+  prior: number | null,
+  asOf: string,
+): CongestionEstimate | null {
+  if (same.length === 0 || prior === null) return null;
   let w = 0;
   let sum = 0;
   for (const d of same) {
-    const wt = 0.5 ** (ageDays(d.day, target.asOf) / HALF_LIFE_DAYS);
+    const wt = 0.5 ** (ageDays(d.day, asOf) / HALF_LIFE_DAYS);
     w += wt;
     sum += wt * d.v;
   }
-  const prior = mean(dayValues.map((d) => d.v));
   const avg = (sum + SHRINK_DAYS * prior) / (w + SHRINK_DAYS);
   return { avg, level: levelOf(avg), days: same.length };
 }
