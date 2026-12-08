@@ -72,29 +72,29 @@ export function parseItems(
   mainFrom: (placeId: number) => { name: string; lat: number; lng: number } | null,
   allowedKinds: readonly ItemKind[],
 ): ItemsParse {
-  if (typeof raw !== "string") return { ok: false, error: "일정을 골라 주세요." };
+  if (typeof raw !== "string") return { ok: false, error: "코스를 골라 주세요." };
   let arr: unknown;
   try {
     arr = JSON.parse(raw);
   } catch {
-    return { ok: false, error: "일정을 읽지 못했어요." };
+    return { ok: false, error: "코스를 읽지 못했어요." };
   }
   if (!Array.isArray(arr) || arr.length < 1 || arr.length > MAX_ITEMS) {
-    return { ok: false, error: `일정은 1~${MAX_ITEMS}곳으로 골라 주세요.` };
+    return { ok: false, error: `코스는 1~${MAX_ITEMS}곳으로 골라 주세요.` };
   }
   const out: ItemInput[] = [];
   for (const [i, it] of (arr as Record<string, unknown>[]).entries()) {
-    if (!it || typeof it !== "object") return { ok: false, error: "일정을 읽지 못했어요." };
+    if (!it || typeof it !== "object") return { ok: false, error: "코스를 읽지 못했어요." };
     const kind = it.kind as ItemKind;
-    if (!ITEM_KINDS.includes(kind)) return { ok: false, error: "일정 종류가 올바르지 않아요." };
-    if ((kind === "main") !== (i === 0)) return { ok: false, error: "첫 일정은 추천 장소여야 하고, 나머지는 식당·카페예요." };
+    if (!ITEM_KINDS.includes(kind)) return { ok: false, error: "코스 종류가 올바르지 않아요." };
+    if ((kind === "main") !== (i === 0)) return { ok: false, error: "첫 곳은 추천 장소여야 하고, 나머지는 식당·카페예요." };
     if (kind === "main") {
       const m = typeof it.place_id === "number" ? mainFrom(it.place_id) : null;
       if (!m) return { ok: false, error: "추천 장소를 찾을 수 없어요." };
       out.push({ kind, name: m.name, address: null, lat: m.lat, lng: m.lng, url: null });
       continue;
     }
-    if (!allowedKinds.includes(kind)) return { ok: false, error: "이 나들이에 없는 끼니예요." };
+    if (!allowedKinds.includes(kind)) return { ok: false, error: "고를 수 없는 종류예요." };
     const name = typeof it.name === "string" ? it.name.trim() : "";
     const lat = Number(it.lat);
     const lng = Number(it.lng);

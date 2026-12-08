@@ -27,7 +27,7 @@ async function GroupDetail({ params }: { params: PageProps<"/groups/[id]">["para
   const { data } = await supabase.rpc("group_members_public", { p_group_id: id });
   const members = (data ?? []) as PublicMember[];
 
-  // 나들이 요청 목록(최근 순). 그룹 멤버라면 RLS 로 읽을 수 있다.
+  // 일정 요청 목록(최근 순). 그룹 멤버라면 RLS 로 읽을 수 있다.
   const { data: requests } = await supabase
     .from("outing_requests")
     .select("id, target_date, status, request_participants(submitted_at)")
@@ -69,12 +69,12 @@ async function GroupDetail({ params }: { params: PageProps<"/groups/[id]">["para
       </section>
 
       <section className="w-full text-left">
-        <h2 className="mb-2 text-sm font-medium">나들이</h2>
+        <h2 className="mb-2 text-sm font-medium">일정</h2>
         <Link
           href={`/groups/${id}/requests/new`}
           className="mb-3 block rounded-lg bg-zinc-900 px-4 py-3 text-center font-semibold text-white dark:bg-white dark:text-zinc-900"
         >
-          나들이 요청 만들기
+          새 일정 만들기
         </Link>
         {requests && requests.length > 0 ? (
           <ul className="flex flex-col gap-2">
@@ -95,7 +95,7 @@ async function GroupDetail({ params }: { params: PageProps<"/groups/[id]">["para
             })}
           </ul>
         ) : (
-          <p className="text-sm text-zinc-500">아직 나들이 요청이 없어요.</p>
+          <p className="text-sm text-zinc-500">아직 만든 일정이 없어요.</p>
         )}
       </section>
 

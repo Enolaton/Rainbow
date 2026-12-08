@@ -1,4 +1,4 @@
-// 나들이 요청 입력 검증. Next 의존성이 없는 순수 함수라 테스트할 수 있다.
+// 일정 만들기 입력 검증. Next 의존성이 없는 순수 함수라 테스트할 수 있다.
 // 같은 규칙을 DB 함수(create_outing_request, submit_request_input)가 다시 검증한다. 최종 방어선은 DB 다.
 
 import { BUDGET_BANDS } from "./profile.ts";
@@ -22,16 +22,25 @@ export function budgetLabel(value: number | null): string {
   return BUDGET_BANDS.find((b) => b.value === value)?.label ?? "-";
 }
 
-/** 모임 목적. DB 함수 create_outing_request 의 허용 값과 같아야 한다. */
+/**
+ * 일정의 목적. 최대 MAX_PURPOSES 개까지 고르고, 아무것도 고르지 않으면 '골고루'다.
+ * DB 의 outing_requests.purposes 허용 값과 같아야 하고, 추천 엔진의 PURPOSE_INTERESTS 키와도 같아야 한다.
+ */
 export const PURPOSES = [
-  { value: "food", label: "식사 중심" },
-  { value: "play", label: "놀거리 중심" },
-  { value: "both", label: "둘 다" },
+  { value: "meal", label: "식사·술" },
+  { value: "cafe", label: "카페" },
+  { value: "walk", label: "산책·힐링" },
+  { value: "culture", label: "전시·문화" },
+  { value: "show", label: "영화·공연" },
+  { value: "activity", label: "액티비티·체험" },
+  { value: "shopping", label: "쇼핑" },
 ] as const;
 
 export type Purpose = (typeof PURPOSES)[number]["value"];
 
-/** 끼니·식사 구성. DB 의 outing_requests.meals 허용 값과 같아야 한다. */
+export const MAX_PURPOSES = 3;
+
+/** 일정에 담을 수 있는 식당·카페 종류. DB 의 outing_requests.meals 허용 값과 같아야 한다(요청마다 전체가 들어간다). */
 export const MEALS = [
   { value: "lunch", label: "점심" },
   { value: "dinner", label: "저녁" },
@@ -41,20 +50,14 @@ export const MEALS = [
 
 export type Meal = (typeof MEALS)[number]["value"];
 
-export function purposeLabel(value: string | null): string {
-  return PURPOSES.find((p) => p.value === value)?.label ?? "-";
+/** 고른 목적을 화면 순서대로 '·'로 잇는다. 고른 게 없으면 '골고루'. */
+export function purposesLabel(values: readonly string[] | null): string {
+  const labels = PURPOSES.filter((p) => values?.includes(p.value)).map((p) => p.label);
+  return labels.length > 0 ? labels.join(" · ") : "골고루";
 }
 
-export function mealsLabel(values: readonly string[] | null): string {
-  if (!values || values.length === 0) return "-";
-  // 화면에서는 점심 → 저녁 → 카페 → 술 순서로 보여 준다.
-  return MEALS.filter((m) => values.includes(m.value))
-    .map((m) => m.label)
-    .join("·");
-}
-
-/** 요청할 수 있는 날짜 범위: 오늘부터 90일(DB 함수와 같다). */
-export const MAX_DAYS_AHEAD = 90;
+/** 요청할 수 있는 날짜 범위: 오늘부터 10일(DB 함수와 같다). 기상청 단기·중기예보가 닿는 범위다. */
+export const MAX_DAYS_AHEAD = 10;
 
 /** 한국 시간 기준 오늘 날짜(YYYY-MM-DD). 서버 시간대와 상관없이 같은 값을 준다. */
 export function todayKst(now: Date = new Date()): string {
@@ -84,7 +87,7 @@ function text(form: FormData, key: string): string {
 export interface RequestInput {
   target_date: string;
   budget_band: number;
-  purpose: Purpose;
+  purposes: Purpose[];
   meals: Meal[];
   member_ids: string[];
 }
@@ -114,18 +117,19 @@ export function parseRequestForm(
   const budget_band = Number(budgetText);
   if (!BUDGET_BANDS.some((b) => String(b.value) === budgetText)) errors.budget_band = "예산을 골라 주세요.";
 
-  const purpose = PURPOSES.find((p) => p.value === text(form, "purpose"))?.value;
-  if (!purpose) errors.purpose = "모임 목적을 골라 주세요.";
-
-  const pickedMeals = form.getAll("meals").filter((v): v is string => typeof v === "string");
-  const meals = MEALS.filter((m) => pickedMeals.includes(m.value)).map((m) => m.value);
-  if (meals.length === 0) errors.meals = "끼니 구성을 하나 이상 골라 주세요.";
+  // 목적은 고르지 않아도 된다('골고루'). 알 수 없는 값이 섞였거나 너무 많이 고르면 거부한다.
+  const pickedPurposes = form.getAll("purposes").filter((v): v is string => typeof v === "string");
+  const purposes = PURPOSES.filter((p) => pickedPurposes.includes(p.value)).map((p) => p.value);
+  if (pickedPurposes.some((v) => !PURPOSES.some((p) => p.value === v))) errors.purposes = "목적 값이 올바르지 않아요.";
+  else if (purposes.length > MAX_PURPOSES) errors.purposes = `목적은 ${MAX_PURPOSES}개까지 고를 수 있어요.`;
 
   const picked = form.getAll("member_ids").filter((v): v is string => typeof v === "string");
   const member_ids = [...new Set([creatorId, ...picked])].filter((id) => groupMemberIds.includes(id));
 
-  if (Object.keys(errors).length > 0 || !purpose) return { ok: false, errors };
-  return { ok: true, value: { target_date, budget_band, purpose, meals, member_ids } };
+  if (Object.keys(errors).length > 0) return { ok: false, errors };
+  // 끼니는 요청 때 묻지 않는다. 일정을 짤 때 식당·카페를 자유롭게 담으므로 DB 에는 전체를 넣어 둔다.
+  const meals = MEALS.map((m) => m.value);
+  return { ok: true, value: { target_date, budget_band, purposes, meals, member_ids } };
 }
 
 export interface ConditionInput {

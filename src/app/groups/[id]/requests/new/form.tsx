@@ -1,8 +1,8 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import type { PublicMember } from "@/lib/groups";
-import { MEALS, PURPOSES } from "@/lib/outings";
+import { MAX_PURPOSES, PURPOSES } from "@/lib/outings";
 import { BUDGET_BANDS } from "@/lib/profile";
 import { createRequest, type RequestFormState } from "../actions";
 
@@ -33,7 +33,7 @@ export function RequestForm({
   const list = (k: string) => (Array.isArray(values[k]) ? (values[k] as string[]) : []);
   // 처음에는 모두 선택. 오류로 되돌아왔을 때는 사용자가 고른 그대로 보여 준다.
   const picked = fresh ? members.map((m) => m.user_id) : list("member_ids");
-  const meals = fresh ? ["lunch", "dinner"] : list("meals");
+  const [purposes, setPurposes] = useState<string[]>(() => list("purposes"));
   const err = (k: string) =>
     errors[k] ? (
       <p role="alert" className="mt-1 text-sm text-red-600">
@@ -59,35 +59,34 @@ export function RequestForm({
             <option key={b.value} value={b.value}>{b.label}</option>
           ))}
         </select>
-        <p className="mt-1 text-xs text-zinc-500">이번 나들이에 모두가 함께 쓸 예산이에요.</p>
+        <p className="mt-1 text-xs text-zinc-500">이번 일정에서 한 사람이 쓸 예산이에요.</p>
         {err("budget_band")}
       </div>
 
       <fieldset>
-        <legend className="mb-1 block text-sm font-medium">모임 목적 *</legend>
+        <legend className="mb-1 block text-sm font-medium">이번 일정의 목적은 무엇인가요?</legend>
         <div className="grid grid-cols-3 gap-2">
-          {PURPOSES.map((p) => (
-            <label key={p.value} className={chip}>
-              <input type="radio" name="purpose" value={p.value} required defaultChecked={(str("purpose") || "both") === p.value} className="sr-only" />
-              {p.label}
-            </label>
-          ))}
+          {PURPOSES.map((p) => {
+            const checked = purposes.includes(p.value);
+            const full = !checked && purposes.length >= MAX_PURPOSES;
+            return (
+              <label key={p.value} className={`${chip} ${full ? "cursor-not-allowed opacity-40" : ""}`}>
+                <input
+                  type="checkbox"
+                  name="purposes"
+                  value={p.value}
+                  checked={checked}
+                  disabled={full}
+                  onChange={(e) => setPurposes((all) => (e.target.checked ? [...all, p.value] : all.filter((v) => v !== p.value)))}
+                  className="sr-only"
+                />
+                {p.label}
+              </label>
+            );
+          })}
         </div>
-        {err("purpose")}
-      </fieldset>
-
-      <fieldset>
-        <legend className="mb-1 block text-sm font-medium">끼니·식사 구성 *</legend>
-        <div className="grid grid-cols-4 gap-2">
-          {MEALS.map((m) => (
-            <label key={m.value} className={chip}>
-              <input type="checkbox" name="meals" value={m.value} defaultChecked={meals.includes(m.value)} className="sr-only" />
-              {m.label}
-            </label>
-          ))}
-        </div>
-        <p className="mt-1 text-xs text-zinc-500">하루 일정에 넣을 식사를 골라요. 여러 개 고를 수 있어요.</p>
-        {err("meals")}
+        <p className="mt-1 text-xs text-zinc-500">{MAX_PURPOSES}개까지 고를 수 있어요. 고르지 않으면 골고루 찾아요.</p>
+        {err("purposes")}
       </fieldset>
 
       <fieldset>
@@ -122,7 +121,7 @@ export function RequestForm({
         disabled={pending}
         className="rounded-lg bg-zinc-900 px-4 py-3 font-semibold text-white disabled:opacity-60 dark:bg-white dark:text-zinc-900"
       >
-        {pending ? "만드는 중…" : "나들이 요청 만들기"}
+        {pending ? "만드는 중…" : "일정 만들기"}
       </button>
     </form>
   );

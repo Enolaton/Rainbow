@@ -60,7 +60,7 @@ export async function runRecommendation(requestId: string, opts: { force?: boole
 
   const { data: request } = await db
     .from("outing_requests")
-    .select("id, group_id, budget_band, purpose, status, target_date")
+    .select("id, group_id, budget_band, purposes, status, target_date")
     .eq("id", requestId)
     .maybeSingle();
   if (!request) return { ok: false, reason: "state" };
@@ -178,7 +178,7 @@ export async function eventsNear(
 
 async function compute(
   db: Db,
-  request: { id: string; group_id: string; budget_band: number; purpose: string; target_date: string },
+  request: { id: string; group_id: string; budget_band: number; purposes: string[]; target_date: string },
   userIds: string[],
   exclude: Set<number>,
 ): Promise<string> {
@@ -223,6 +223,7 @@ async function compute(
   if (people.length !== userIds.length) throw new Error("입력이 빠진 참여자가 있어요");
 
   const snapOf = new Map(snaps.map((s) => [s.place_id, s]));
+  // TODO(혼잡도 연결 단계): 지금은 모든 날짜에 최신 스냅샷의 현재 단계를 쓴다(참고용). 요일·시간대 평균(congestion_hourly)으로 바꾼다.
   const coords = new Map(places.map((p) => [p.id, p]));
   const placeInfos: PlaceInfo[] = places.flatMap((p) => {
     const s = snapOf.get(p.id);
@@ -253,7 +254,7 @@ async function compute(
   const base: EngineInput = {
     groupType: groupTypeOf(group.type),
     budgetBand: request.budget_band,
-    purpose: request.purpose as EngineInput["purpose"],
+    purposes: request.purposes ?? [],
     people,
     places: placeInfos,
   };
@@ -304,7 +305,7 @@ async function compute(
       input: {
         group_type: base.groupType,
         budget_band: base.budgetBand,
-        purpose: base.purpose,
+        purposes: base.purposes,
         participants: people.length,
         candidates: placeInfos.length,
       },

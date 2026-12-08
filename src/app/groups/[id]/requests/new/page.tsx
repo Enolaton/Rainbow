@@ -28,7 +28,7 @@ async function NewRequestContent({ params }: { params: PageProps<"/groups/[id]/r
   return (
     <>
       <div className="text-center">
-        <h1 className="text-2xl font-bold tracking-tight">나들이 요청</h1>
+        <h1 className="text-2xl font-bold tracking-tight">새 일정 만들기</h1>
         <p className="mt-1 text-sm text-zinc-500">{group.name}</p>
       </div>
       <RequestForm

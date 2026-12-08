@@ -78,7 +78,7 @@ test("어림한 이동시간을 넣으면 '적게' 허용을 넘는 먼 곳이 �
   const all = [1, 2, 3, 4, 5, 6, 7, 8].map(mk);
   const coords = new Map(all.map((p) => [p.id, { lat: p.id >= 6 ? 37.5 + p.id * 0.001 : 38 + p.id * 0.1, lng: 127 }]));
   const people = [person("a", "little")];
-  const input = { groupType: "friends" as const, budgetBand: 2, purpose: "both" as const, people, places: all };
+  const input = { groupType: "friends" as const, budgetBand: 3, purposes: [] as string[], people, places: all };
   const est = estimateMatrix(all, people, new Map([["a", { lat: 37.5, lng: 127 }]]), coords);
   assert.deepEqual(shortlist(input, 3).map((p) => p.id).sort(), [1, 2, 3]);
   assert.deepEqual(shortlist({ ...input, travel: est }, 3).map((p) => p.id).sort(), [6, 7, 8]);
