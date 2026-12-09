@@ -36,6 +36,13 @@ select cron.schedule(
   $$ select private.purge_old_snapshots(3); $$
 );
 
+-- 4) 매일 새벽 4시 5분(KST = 19:05 UTC)에 366일(1년 + 1일)이 지난 혼잡도 요약 삭제
+select cron.schedule(
+  'purge-congestion',
+  '5 19 * * *',
+  $ select private.purge_old_congestion(366); $
+);
+
 -- 확인 / 중지
 --   select jobid, jobname, schedule, active from cron.job;
 --   select * from cron.job_run_details order by start_time desc limit 10;

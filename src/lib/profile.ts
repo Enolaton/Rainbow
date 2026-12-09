@@ -16,10 +16,11 @@ export const TRANSPORTS = [
 
 // 1인 기준 하루 예산대. 추천 점수식(예산 적합도)에서 쓴다.
 export const BUDGET_BANDS = [
-  { value: 1, label: "3만원 이하" },
-  { value: 2, label: "3~6만원" },
-  { value: 3, label: "6~10만원" },
-  { value: 4, label: "10만원 이상" },
+  { value: 1, label: "2만원 이하" },
+  { value: 2, label: "2~4만원" },
+  { value: 3, label: "4~7만원" },
+  { value: 4, label: "7~10만원" },
+  { value: 5, label: "10만원 이상" },
 ] as const;
 
 // 장소 태그·행사 카테고리와 맞출 취향 목록.
