@@ -25,7 +25,7 @@ function rawValues(form: FormData): RequestFormState["values"] {
 
 const GENERIC = "잠시 후 다시 시도해 주세요.";
 
-/** 나들이 요청을 만든다. 날짜·인원·멤버 소속 검증은 DB 함수(create_outing_request)가 다시 한다. */
+/** 일정(요청)을 만든다. 날짜·인원·멤버 소속 검증은 DB 함수(create_outing_request)가 다시 한다. */
 export async function createRequest(_prev: RequestFormState, form: FormData): Promise<RequestFormState> {
   const values = rawValues(form);
   const groupId = typeof form.get("group_id") === "string" ? (form.get("group_id") as string) : "";
@@ -46,8 +46,10 @@ export async function createRequest(_prev: RequestFormState, form: FormData): Pr
   const { data: requestId, error } = await supabase.rpc("create_outing_request", {
     p_group_id: groupId,
     p_target_date: parsed.value.target_date,
+    p_start_hour: parsed.value.start_hour,
+    p_end_hour: parsed.value.end_hour,
     p_budget_band: parsed.value.budget_band,
-    p_purpose: parsed.value.purpose,
+    p_purposes: parsed.value.purposes,
     p_meals: parsed.value.meals,
     p_member_ids: parsed.value.member_ids,
   });
@@ -186,7 +188,7 @@ export interface ConfirmState {
   error?: string;
 }
 
-/** 일정을 확정한다. 요청을 만든 사람만 할 수 있다(DB 함수가 확인). */
+/** 코스를 확정한다. 요청을 만든 사람만 할 수 있다(DB 함수가 확인). */
 export async function confirmOutingAction(_prev: ConfirmState, form: FormData): Promise<ConfirmState> {
   const groupId = typeof form.get("group_id") === "string" ? (form.get("group_id") as string) : "";
   const requestId = typeof form.get("request_id") === "string" ? (form.get("request_id") as string) : "";
@@ -197,12 +199,9 @@ export async function confirmOutingAction(_prev: ConfirmState, form: FormData): 
   const { data: userData } = await supabase.auth.getUser();
   if (!userData.user) redirect(`/login?next=${encodeURIComponent(here)}`);
 
-  const { data: request } = await supabase.from("outing_requests").select("meals").eq("id", requestId).maybeSingle();
-  if (!request) return { error: "요청을 찾을 수 없어요." };
-
   const { data: places } = await supabase.from("places").select("id, area_nm, lat, lng");
   const byId = new Map((places ?? []).map((p) => [p.id, p]));
-  const allowed = ["lunch", "dinner", "cafe", "drink"].filter((k) => (request.meals as string[]).includes(k)) as ItemKind[];
+  const allowed = ["lunch", "dinner", "cafe", "drink"] as ItemKind[];
   const parsed = parseItems(
     form.get("items"),
     (id) => {

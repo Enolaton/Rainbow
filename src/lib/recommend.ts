@@ -38,6 +38,13 @@ export interface PlaceInfo {
   category: string | null;
   tags: string[];
   congest_lvl: string | null;
+  /**
+   * 요일·시간대 평균 단계 0~3(congestion-profile.ts 의 추정). 있으면 혼잡도 점수는 이것으로 낸다.
+   * congest_lvl 은 이 평균에 가장 가까운 서울시 단계 이름이다.
+   */
+  congest_avg?: number | null;
+  /** congest_avg 의 근거가 된 같은 요일 관측 일수. 있으면 설명에 "관측 N일"로 보여 준다. */
+  congest_days?: number | null;
   cmrcl_age_rate: Record<string, number> | null;
   cmrcl_by_category: CommerceCategory[] | null;
   pay_cnt: number | null;
@@ -50,7 +57,15 @@ export interface PlaceInfo {
   pm25: number | null;
   air_idx: string | null;
   weather_alerts: unknown[] | null;
+  /**
+   * 코스 날짜에 이 장소 근처에서 열리는 행사 수(분류별). 목적 점수에만 쓰인다.
+   * 없으면(조회하지 않았으면) 상권·분류로만 어림한다. 2026-12-08 시뮬레이션용으로 추가했고 서비스에는 아직 연결하지 않았다.
+   */
+  events?: Partial<Record<EventKind, number>>;
 }
+
+/** 행사 분류: 공연(영화 포함), 전시, 교육·체험. */
+export type EventKind = "show" | "culture" | "activity";
 
 export interface Person {
   id: string;
@@ -68,12 +83,22 @@ export type TravelMatrix = Record<number, Record<string, number | null>>;
 export interface EngineInput {
   groupType: GroupType;
   budgetBand: number;
-  purpose: "food" | "play" | "both";
+  /** 이번 코스의 목적(최대 3개). 비어 있으면 '골고루'. 값은 PURPOSE_INTERESTS 의 키다. */
+  purposes: string[];
   people: Person[];
   places: PlaceInfo[];
   travel?: TravelMatrix;
   /** 조건 조정 없이 이 가중치를 그대로 쓴다. 조정 효과를 비교하는 분석·테스트용이며 서비스 코드는 넘기지 않는다. */
   weightsOverride?: Weights;
+  /** 취향 점수 P 에서 목적이 차지하는 비율. 비중 비교용이며 서비스 코드는 넘기지 않는다(기본 PURPOSE_SHARE). */
+  purposeShare?: number;
+  /** 혼잡도 설명 앞에 붙일 기준 문구. 예: "토요일 14시~18시", "시각 미정(10~20시) 기준". 없으면 "평소". */
+  congestNote?: string;
+  /**
+   * 날씨(W)를 점수에 쓸지. 기본 true. 오늘이 아닌 날짜는 예보 연동 전이라 false 로 두고, 현재 날씨로 대신하지 않는다.
+   * false 면 날씨 제외(야외 장소 제외 규칙)와 날씨 점수를 모두 쓰지 않는다.
+   */
+  useWeather?: boolean;
 }
 
 export interface Scored {
@@ -117,6 +142,12 @@ const CONGEST_INDEX: Record<string, number> = { 여유: 0, 보통: 1, "약간 �
 export function congestionScore(level: string | null): number | null {
   if (level === null || !(level in CONGEST_INDEX)) return null;
   return 1 - CONGEST_INDEX[level] / 3;
+}
+
+/** 장소의 혼잡도 점수. 평균 단계(congest_avg)가 있으면 그것을, 없으면 지금 단계를 쓴다. */
+export function placeCongestion(place: Pick<PlaceInfo, "congest_lvl" | "congest_avg">): number | null {
+  if (place.congest_avg !== undefined && place.congest_avg !== null) return clamp01(1 - place.congest_avg / 3);
+  return congestionScore(place.congest_lvl);
 }
 
 // ---------------------------------------------------------------- A 연령대 소비
@@ -176,7 +207,7 @@ export function affinity(interest: string, place: PlaceInfo): number {
 
 /** 오늘의 기분과 장소의 어울림 0~1. */
 export function moodScore(mood: string, place: PlaceInfo): number {
-  const congest = congestionScore(place.congest_lvl) ?? 0.5;
+  const congest = placeCongestion(place) ?? 0.5;
   switch (mood) {
     case "calm":
       return clamp01(0.6 * congest + 0.4 * (place.category === "공원" || place.category === "고궁·문화유산" ? 1 : 0.3));
@@ -189,11 +220,72 @@ export function moodScore(mood: string, place: PlaceInfo): number {
   }
 }
 
-function purposeScore(purpose: EngineInput["purpose"], place: PlaceInfo): number {
-  const food = affinity("맛집", place);
-  const play = Math.max(affinity("액티비티", place), affinity("공원·산책", place), affinity("전시·미술관", place));
-  return purpose === "food" ? food : purpose === "play" ? play : (food + play) / 2;
+/**
+ * 모임 목적 → 그 목적에 맞는 장소 성격(취향 목록의 항목). 목적마다 가장 잘 맞는 항목의 어울림을 쓴다.
+ * 키는 outings.ts 의 PURPOSES 와 같아야 한다.
+ */
+export const PURPOSE_INTERESTS: Record<string, readonly string[]> = {
+  meal: ["맛집"],
+  cafe: ["카페"],
+  walk: ["공원·산책"],
+  culture: ["전시·미술관", "서점·도서관"],
+  show: ["영화·공연"],
+  activity: ["액티비티", "체험·공방"],
+  shopping: ["쇼핑"],
+};
+
+/** 추천 결과 설명에 쓰는 목적 이름. outings.ts 의 PURPOSES 라벨과 같아야 한다. */
+export const PURPOSE_LABEL: Record<string, string> = {
+  meal: "식사·술",
+  cafe: "카페",
+  walk: "산책·힐링",
+  culture: "전시·문화",
+  show: "영화·공연",
+  activity: "액티비티·체험",
+  shopping: "쇼핑",
+};
+
+/**
+ * 식사·카페는 어느 지역을 갈지보다 일정 안에서 어느 가게를 고를지에 가깝다(주변 식당·카페 검색이 맡는다).
+ * 그래서 지역 점수에는 약하게만 반영한다: 점수 = SLOT_FLOOR + (1 − SLOT_FLOOR) × 어울림.
+ */
+const SLOT_PURPOSES: readonly string[] = ["meal", "cafe"];
+const SLOT_FLOOR = 0.6;
+
+/** 고른 목적이 없을 때('골고루') 쓰는 기준: 먹을 곳과 즐길 곳이 모두 있는 곳이 낫다. */
+const GENERAL_INTERESTS = ["맛집", "액티비티", "공원·산책", "전시·미술관"] as const;
+
+/** 취향 점수 P 에서 목적이 차지하는 비율(나머지는 취향 75% · 기분 25%). */
+export const PURPOSE_SHARE = 0.35;
+
+/** 목적 하나와 장소의 어울림 0~1(식사·카페 완화 전). */
+export function purposeFit(purpose: string, place: PlaceInfo): number {
+  const base = Math.max(...(PURPOSE_INTERESTS[purpose] ?? []).map((i) => affinity(i, place)), 0);
+  const kind = PURPOSE_EVENT[purpose];
+  const n = kind ? place.events?.[kind] : undefined;
+  // 그날 열리는 행사가 있으면 그것이 가장 직접적인 근거다. 행사 정보가 없으면 상권·분류 어림만 쓴다.
+  if (n === undefined) return base;
+  const fromEvents = Math.min(1, n / EVENT_FULL);
+  // 공연은 상권 어림(여가·오락 업종)이 공연과 무관하므로 행사만 본다. 전시·체험은 상권·분류 어림도 함께 본다.
+  return kind === "show" ? fromEvents : Math.max(base, fromEvents);
 }
+
+/** 목적과 장소의 어울림 0~1. 여러 목적을 골랐으면 목적별 점수의 평균이다. */
+export function purposeScore(purposes: readonly string[], place: PlaceInfo): number {
+  const known = purposes.filter((p) => PURPOSE_INTERESTS[p]);
+  if (known.length === 0) return mean(GENERAL_INTERESTS.map((i) => affinity(i, place)));
+  return mean(
+    known.map((p) => {
+      const fit = purposeFit(p, place);
+      return SLOT_PURPOSES.includes(p) ? SLOT_FLOOR + (1 - SLOT_FLOOR) * fit : fit;
+    }),
+  );
+}
+
+/** 행사가 근거가 되는 목적. */
+export const PURPOSE_EVENT: Partial<Record<string, EventKind>> = { show: "show", culture: "culture", activity: "activity" };
+/** 그날 이 수 이상의 행사가 있으면 목적에 완전히 맞는 곳으로 본다. */
+export const EVENT_FULL = 3;
 
 /** 한 사람의 취향 점수: 좋아하는 것이 맞을수록 높고, 피하고 싶은 것이 강하게 맞으면 깎는다. */
 function personPreference(p: Person, place: PlaceInfo): number {
@@ -235,12 +327,22 @@ export function weatherScore(place: PlaceInfo): number {
 // ---------------------------------------------------------------- B 예산
 
 /** 예산대별 1인 상한(원). profile.ts 의 BUDGET_BANDS 와 같은 구간이다. */
-export const BUDGET_CAP: Record<number, number> = { 1: 30000, 2: 60000, 3: 100000, 4: 200000 };
+export const BUDGET_CAP: Record<number, number> = { 1: 20000, 2: 40000, 3: 70000, 4: 100000, 5: 200000 };
 
-/** 결제 1건당 평균 금액(원). 결제 정보가 없으면 null. */
+/** 이 예산대 이하면 예산이 빠듯하다고 보고 예산 비중을 높인다(4만원 이하). */
+export const BUDGET_TIGHT_BAND = 2;
+/** 이 예산대 이상이면 예산이 넉넉하다고 보고 예산 비중을 낮춘다(7~10만원 이상). */
+export const BUDGET_LOOSE_BAND = 4;
+
+/** 결제 건수가 이보다 적으면 평균 금액을 믿지 않는다(5건짜리 표본이 7천원 장소를 만든 적이 있다). */
+export const MIN_PAY_CNT = 20;
+/** 상한을 넘은 만큼 감점하는 기울기. 상한의 1/OVER_SLOPE 만큼 넘으면 0점이다. */
+const OVER_SLOPE = 3;
+
+/** 결제 1건당 평균 금액(원). 결제 정보가 없거나 표본이 적으면 null. */
 export function ticketOf(place: PlaceInfo): number | null {
   const { pay_cnt, pay_amt_min, pay_amt_max } = place;
-  if (!pay_cnt || pay_cnt <= 0 || pay_amt_min === null || pay_amt_max === null) return null;
+  if (!pay_cnt || pay_cnt < MIN_PAY_CNT || pay_amt_min === null || pay_amt_max === null) return null;
   return (pay_amt_min + pay_amt_max) / 2 / pay_cnt;
 }
 
@@ -248,7 +350,19 @@ export function budgetScore(place: PlaceInfo, band: number): number | null {
   const ticket = ticketOf(place);
   const cap = BUDGET_CAP[band];
   if (ticket === null || !cap) return null;
-  return ticket <= cap ? 1 : clamp01(1 - (ticket - cap) / cap);
+  return ticket <= cap ? 1 : clamp01(1 - (OVER_SLOPE * (ticket - cap)) / cap);
+}
+
+/** 상한을 넘은 비율에 곱하는 총점 감점 기울기와 최대 감점. 약하게 둔다: 알파테스트 P02 의 "초과"는 최신 스냅샷 1건의 노이즈(누적 단가로는 초과 아님)였다(2026-12-08 결제 피처 분석). */
+const OVER_PENALTY_SLOPE = 0.2;
+const OVER_PENALTY_MAX = 0.1;
+
+/** 예산을 넘는 곳의 총점에서 빼는 값(0~0.1). 넘지 않거나 정보가 없으면 0. */
+export function overBudgetPenalty(place: PlaceInfo, band: number): number {
+  const ticket = ticketOf(place);
+  const cap = BUDGET_CAP[band];
+  if (ticket === null || !cap || ticket <= cap) return 0;
+  return Math.min(OVER_PENALTY_MAX, ((ticket - cap) / cap) * OVER_PENALTY_SLOPE);
 }
 
 // ---------------------------------------------------------------- 조건에 따른 가중치 조정
@@ -259,7 +373,7 @@ const sumOf = (w: Weights) => (Object.values(w) as number[]).reduce((a, b) => a 
  * 그룹 유형별 기본 가중치에, 이번에 선택된 조건에 따라 항목별 배수를 곱하고 합이 1 이 되게 다시 맞춘다.
  * 조건이 모두 평범하면 기본값 그대로다. 이유 문장은 개인을 가리키지 않는다(결과는 그룹원 모두와 공유 링크로 보인다).
  *   이동 D   이동 허용도가 '적게'인 사람이 있으면 ×2
- *   예산 B   예산대 1(3만원 이하)이면 ×2, 3 이상(10만원 이상)이면 ×0.5
+ *   예산 B   예산대 2 이하(4만원 이하)면 ×2, 5 이상(8~12만원 이상)이면 ×0.5
  *   취향 P   아무도 취향을 고르지 않았으면 ×0.5, 한 명당 평균 4개 이상 골랐으면 ×2
  *   혼잡 C   '한적하게'를 고른 사람이 있으면 ×2, 모두 '활기차게'면 ×0.5
  * 일부러 조정하지 않는 항목: 날씨 W 는 점수 차이가 거의 없어(실내 0.8 고정) 비중을 바꿔도 순위가 안 바뀌고,
@@ -267,7 +381,7 @@ const sumOf = (w: Weights) => (Object.values(w) as number[]).reduce((a, b) => a 
  * '모두 이동 상관없음'도 이동 점수가 모두 1 이라 비중이 의미 없어 조정하지 않는다.
  * 2026-12-07 실데이터(121곳)로 시험해 정한 시작값이며 사용자 테스트 뒤에 조정한다.
  */
-export function adjustWeights(input: Pick<EngineInput, "groupType" | "budgetBand" | "purpose" | "people">): {
+export function adjustWeights(input: Pick<EngineInput, "groupType" | "budgetBand" | "people">): {
   weights: Weights;
   adjustments: WeightAdjustment[];
 } {
@@ -276,8 +390,8 @@ export function adjustWeights(input: Pick<EngineInput, "groupType" | "budgetBand
 
   if (people.some((p) => p.tolerance === "little")) factor.D = { f: 2, reason: "이동을 적게 하고 싶은 조건이 있어 이동 비중을 높였어요." };
 
-  if (budgetBand <= 1) factor.B = { f: 2, reason: "예산 한도가 낮아 예산 비중을 높였어요." };
-  else if (budgetBand >= 3) factor.B = { f: 0.5, reason: "예산이 넉넉해 예산 비중을 낮췄어요." };
+  if (budgetBand <= BUDGET_TIGHT_BAND) factor.B = { f: 2, reason: "예산 한도가 낮아 예산 비중을 높였어요." };
+  else if (budgetBand >= BUDGET_LOOSE_BAND) factor.B = { f: 0.5, reason: "예산이 넉넉해 예산 비중을 낮췄어요." };
 
   const picked = people.map((p) => p.likes.length + p.dislikes.length);
   if (people.length > 0 && picked.every((n) => n === 0)) factor.P = { f: 0.5, reason: "고른 취향이 없어 취향 비중을 낮췄어요." };
@@ -310,10 +424,11 @@ function minMax(values: (number | null)[]): (v: number | null) => number | null 
 }
 
 export function scorePlaces(input: EngineInput): EngineResult {
-  const { people, groupType, budgetBand, purpose } = input;
+  const { people, groupType, budgetBand, purposes } = input;
+  const share = input.purposeShare ?? PURPOSE_SHARE;
   const { weights, adjustments } = input.weightsOverride
     ? { weights: input.weightsOverride, adjustments: [] }
-    : adjustWeights({ groupType, budgetBand, purpose, people });
+    : adjustWeights({ groupType, budgetBand, people });
   const excluded = { weather: 0, dislike: 0, travel: 0 };
 
   // 1) 필터: 날씨, 비선호, (이동 정보가 있으면) '적게 움직임' 허용 시간 초과
@@ -321,7 +436,7 @@ export function scorePlaces(input: EngineInput): EngineResult {
   const fits = new Map<number, TravelFit[]>();
   const maxMinutes = new Map<number, number>();
   for (const place of input.places) {
-    if (weatherBlocked(place)) {
+    if (input.useWeather !== false && weatherBlocked(place)) {
       excluded.weather++;
       continue;
     }
@@ -356,9 +471,9 @@ export function scorePlaces(input: EngineInput): EngineResult {
     const prefs = mean(people.map((p) => personPreference(p, place)));
     const moods = mean(people.map((p) => moodScore(p.mood, place)));
     raw.set(place.id, {
-      C: congestionScore(place.congest_lvl),
+      C: placeCongestion(place),
       A,
-      P: clamp01(0.6 * prefs + 0.2 * moods + 0.2 * purposeScore(purpose, place)),
+      P: clamp01((1 - share) * (0.75 * prefs + 0.25 * moods) + share * purposeScore(purposes, place)),
       W: weatherScore(place),
       B: budgetScore(place, budgetBand),
     });
@@ -366,20 +481,25 @@ export function scorePlaces(input: EngineInput): EngineResult {
   const normA = minMax(candidates.map((p) => raw.get(p.id)!.A));
 
   // 3) 가중합. 근거 없는 항목(혼잡도·연령대·예산 정보 없음)은 중립 0.5 로 두고 그렇다고 알린다.
-  const used: PartKey[] = (["C", "A", "P", "W", "B"] as PartKey[]).concat(useD ? ["D"] : []);
+  // 혼잡도는 어느 후보에도 근거(누적 관측)가 없으면 항목째 뺀다. 일부에만 없으면 그 장소만 중립으로 둔다.
+  const useC = candidates.some((p) => raw.get(p.id)!.C !== null);
+  const useW = input.useWeather !== false;
+  const used: PartKey[] = (["C", "A", "P", "W", "B"] as PartKey[])
+    .filter((k) => (k !== "C" || useC) && (k !== "W" || useW))
+    .concat(useD ? ["D"] : []);
   const wsum = used.reduce((a, k) => a + weights[k], 0);
 
   const ranked = candidates.map((place): Scored => {
     const r = raw.get(place.id)!;
     const parts: Partial<Record<PartKey, number>> = {
-      C: r.C ?? 0.5,
       A: normA(r.A) ?? 0.5,
       P: r.P,
-      W: r.W,
       B: r.B ?? 0.5,
     };
+    if (useW) parts.W = r.W;
+    if (useC) parts.C = r.C ?? 0.5;
     if (useD) parts.D = travelScore(fits.get(place.id)!);
-    const score = used.reduce((a, k) => a + weights[k] * (parts[k] ?? 0), 0) / wsum;
+    const score = Math.max(0, used.reduce((a, k) => a + weights[k] * (parts[k] ?? 0), 0) / wsum - overBudgetPenalty(place, budgetBand));
     for (const k of Object.keys(parts) as PartKey[]) parts[k] = round2(parts[k] as number);
     return {
       place_id: place.id,
@@ -387,14 +507,50 @@ export function scorePlaces(input: EngineInput): EngineResult {
       category: place.category,
       score: round2(score),
       parts,
-      reasons: explain(place, r, parts, weights, used, maxMinutes.get(place.id) ?? null, budgetBand, people.length),
+      reasons: explain(place, r, parts, weights, used, maxMinutes.get(place.id) ?? null, budgetBand, people.length, purposes, input.congestNote),
       congest_lvl: place.congest_lvl,
       max_minutes: maxMinutes.get(place.id) ?? null,
     };
   });
 
   ranked.sort((a, b) => b.score - a.score || a.place_id - b.place_id);
-  return { ranked, weights, adjustments, used, excluded };
+  const byId = new Map(candidates.map((p) => [p.id, p]));
+  return { ranked: coverPurposes(ranked, purposes, byId), weights, adjustments, used, excluded };
+}
+
+/** 이 이상 맞으면 그 목적에 맞는 곳(대표 장소)으로 본다. */
+export const COVER_FIT = 0.6;
+/** 대표 장소를 끌어올릴 때 1위와의 점수 차이 한도. 이보다 못한 곳을 억지로 올리지 않는다. */
+export const COVER_MAX_GAP = 0.2;
+const COVER_SLOTS = 3;
+
+/**
+ * 지역을 정하는 목적(식사·카페 제외)을 고른 경우, 상위 3곳 안에 각 목적에 맞는 곳이 하나씩은 들도록 순서를 조정한다.
+ * 목적 비중만 올려서는 연령·이동·혼잡 점수에 묻혀 순위가 바뀌지 않았기 때문이다(2026-12-08 페르소나 검증).
+ * 이미 충족한 목적은 건드리지 않고, 없으면 점수 차이가 한도 안인 가장 높은 대표 장소를 상위로 올린다.
+ */
+export function coverPurposes(ranked: Scored[], purposes: readonly string[], places: Map<number, PlaceInfo>): Scored[] {
+  const wanted = purposes.filter((p) => PURPOSE_INTERESTS[p] && !SLOT_PURPOSES.includes(p));
+  if (wanted.length === 0 || ranked.length <= COVER_SLOTS) return ranked;
+  const fits = (r: Scored, p: string) => {
+    const place = places.get(r.place_id);
+    return place ? purposeFit(p, place) >= COVER_FIT : false;
+  };
+  const floor = ranked[0].score - COVER_MAX_GAP;
+  let top = ranked.slice(0, COVER_SLOTS);
+  for (const p of wanted) {
+    if (top.some((r) => fits(r, p))) continue;
+    const pick = ranked.slice(COVER_SLOTS).find((r) => r.score >= floor && fits(r, p));
+    if (!pick) continue;
+    // 다른 목적의 유일한 대표는 빼지 않고, 남은 것 중 가장 점수가 낮은 곳을 대체한다.
+    const removable = top
+      .filter((r) => !wanted.some((q) => q !== p && fits(r, q) && top.filter((o) => fits(o, q)).length === 1))
+      .sort((a, b) => a.score - b.score)[0];
+    if (!removable) continue;
+    top = top.map((r) => (r === removable ? pick : r));
+  }
+  const inTop = new Set(top.map((r) => r.place_id));
+  return [...top.sort((a, b) => b.score - a.score || a.place_id - b.place_id), ...ranked.filter((r) => !inTop.has(r.place_id))];
 }
 
 /**
@@ -419,11 +575,21 @@ function explain(
   maxMinutes: number | null,
   budgetBand: number,
   headcount: number,
+  purposes: readonly string[],
+  congestNote?: string,
 ): string[] {
+  const matched = purposes
+    .filter((p) => PURPOSE_INTERESTS[p] && !SLOT_PURPOSES.includes(p) && purposeFit(p, place) >= COVER_FIT)
+    .map((p) => PURPOSE_LABEL[p]);
   const lines: Record<PartKey, string | null> = {
-    C: raw.C === null ? null : `지금 혼잡도는 ‘${place.congest_lvl}’이에요.`,
+    C:
+      raw.C === null
+        ? null
+        : place.congest_days
+          ? `${congestNote ?? "평소"} 혼잡도는 ‘${place.congest_lvl}’이에요 (같은 요일 ${place.congest_days}일 관측).`
+          : `현재 혼잡도는 ‘${place.congest_lvl}’이에요.`,
     A: raw.A === null ? null : "참여자 연령대의 소비 비중이 높은 곳이에요.",
-    P: "취향과 오늘의 기분에 잘 맞아요.",
+    P: matched.length > 0 ? `고른 목적(${matched.join("·")})에 잘 맞는 곳이에요.` : "취향과 오늘의 기분에 잘 맞아요.",
     D: maxMinutes === null ? null : headcount > 1 ? `가장 오래 걸리는 사람도 약 ${maxMinutes}분이에요.` : `이동은 약 ${maxMinutes}분이에요.`,
     W: isOutdoor(place) ? "야외 장소인데 날씨가 괜찮아요." : "실내 중심이라 날씨 영향이 적어요.",
     B: raw.B === null ? null : `1인 평균 결제가 예산(${BUDGET_CAP[budgetBand].toLocaleString("ko-KR")}원 이하) 안에 있어요.`,

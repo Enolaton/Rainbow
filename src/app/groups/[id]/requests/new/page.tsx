@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import type { PublicMember } from "@/lib/groups";
 import { addDays, isUuid, MAX_DAYS_AHEAD, todayKst } from "@/lib/outings";
+import { nowHourKst } from "@/lib/time-window";
 import { createClient } from "@/lib/supabase/server";
 import { RequestForm } from "./form";
 
@@ -28,7 +29,7 @@ async function NewRequestContent({ params }: { params: PageProps<"/groups/[id]/r
   return (
     <>
       <div className="text-center">
-        <h1 className="text-2xl font-bold tracking-tight">나들이 요청</h1>
+        <h1 className="text-2xl font-bold tracking-tight">새 일정 만들기</h1>
         <p className="mt-1 text-sm text-zinc-500">{group.name}</p>
       </div>
       <RequestForm
@@ -37,6 +38,7 @@ async function NewRequestContent({ params }: { params: PageProps<"/groups/[id]/r
         myId={userData.user.id}
         minDate={today}
         maxDate={addDays(today, MAX_DAYS_AHEAD)}
+        nowHour={nowHourKst()}
         defaultBudget={profile?.budget_band ? String(profile.budget_band) : ""}
       />
       <Link href={`/groups/${id}`} className="text-sm text-zinc-500 underline">그룹으로 돌아가기</Link>

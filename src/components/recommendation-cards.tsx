@@ -5,7 +5,7 @@ export interface RecommendationResult {
   places: Scored[];
   /** place_id → 그날 근처에서 열리는 행사. 예전에 저장된 결과에는 없다. */
   events?: Record<number, EventBrief[]>;
-  meta?: { used?: PartKey[]; travel_used?: boolean; adjustments?: WeightAdjustment[] };
+  meta?: { used?: PartKey[]; travel_used?: boolean; adjustments?: WeightAdjustment[]; notes?: string[] };
 }
 
 export interface VoteInfo {
@@ -20,8 +20,16 @@ export function RecommendationCards({ result, votes, headcount }: { result: Reco
     return <p className="text-sm text-zinc-500">모두의 조건에 맞는 곳을 찾지 못했어요. 날씨나 이동 허용도 때문에 후보가 모두 빠졌을 수 있어요.</p>;
   }
   const adjustments = result.meta?.adjustments ?? [];
+  const notes = result.meta?.notes ?? [];
   return (
     <>
+    {notes.length > 0 && (
+      <ul className="mb-3 list-disc pl-5 text-xs text-zinc-500">
+        {notes.map((n) => (
+          <li key={n}>{n}</li>
+        ))}
+      </ul>
+    )}
     {adjustments.length > 0 && (
       <ul className="mb-3 list-disc pl-5 text-xs text-zinc-500">
         {adjustments.map((a) => (

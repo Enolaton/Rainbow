@@ -2,9 +2,10 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import type { PublicMember } from "@/lib/groups";
-import { budgetLabel, isUuid, MEALS, mealsLabel, moodLabel, purposeLabel, todayKst } from "@/lib/outings";
+import { budgetLabel, isUuid, MEALS, moodLabel, purposesLabel, todayKst } from "@/lib/outings";
 import { RecommendationCards, type RecommendationResult } from "@/components/recommendation-cards";
 import { createClient } from "@/lib/supabase/server";
+import { windowLabel } from "@/lib/time-window";
 import { toleranceLabel } from "@/lib/travel";
 import { ConditionForm } from "./condition-form";
 import { RequestLive } from "./live";
@@ -31,7 +32,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   // 멤버가 아니면 RLS 때문에 행이 보이지 않는다.
   const { data: request } = await supabase
     .from("outing_requests")
-    .select("id, group_id, created_by, target_date, budget_band, purpose, meals, status")
+    .select("id, group_id, created_by, target_date, start_hour, end_hour, budget_band, purposes, status")
     .eq("id", rid)
     .eq("group_id", id)
     .maybeSingle();
@@ -80,11 +81,10 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   const myVote = (voteRows ?? []).find((v) => v.user_id === myId)?.choice ?? null;
   const ratingOf = (v: number) => (voteRows ?? []).filter((r) => r.rating === v).length;
   const myRating = (voteRows ?? []).find((v) => v.user_id === myId)?.rating ?? null;
-  // 서울 기준 오늘이 나들이 날짜 이후이고 일정이 확정됐으면 평가할 수 있다.
+  // 서울 기준 오늘이 일정 날짜 이후이고 코스가 확정됐으면 평가할 수 있다.
   const canRate = Boolean(rec) && iAmParticipant && request.status === "confirmed" && request.target_date <= todayKst();
   const canVote = Boolean(rec) && iAmParticipant && request.status === "recommended";
   const isCreator = request.created_by === myId;
-  const mealOptions = MEALS.filter((m) => (request.meals as string[]).includes(m.value));
   const leader = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? 1;
 
   const defaults = {
@@ -104,7 +104,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
           {STATUS_LABEL[request.status] ?? request.status} · 입력 {done}/{rows.length}명
         </p>
         <p className="mt-1 text-xs text-zinc-500">
-          {purposeLabel(request.purpose)} · {mealsLabel(request.meals)} · 1인 {budgetLabel(request.budget_band)}
+          {windowLabel(request.start_hour, request.end_hour)} · {purposesLabel(request.purposes)} · 1인 {budgetLabel(request.budget_band)}
         </p>
       </div>
 
@@ -142,7 +142,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
         </section>
       )}
 
-      {!iAmParticipant && <p className="text-sm text-zinc-500">이번 나들이에는 참여하지 않아요.</p>}
+      {!iAmParticipant && <p className="text-sm text-zinc-500">이번 일정에는 참여하지 않아요.</p>}
       {collecting && !allDone && rows.length > 0 && (
         <p className="text-sm text-zinc-500">
           아직 입력하지 않은 사람: {rows.filter((p) => !p.submitted_at).map((p) => names.get(p.user_id) ?? "멤버").join(", ")}
@@ -169,7 +169,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {request.status === "confirmed" && (itemRows ?? []).length > 0 && (
         <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">확정된 일정</h2>
+          <h2 className="mb-2 text-sm font-medium">확정된 코스</h2>
           <ol className="flex flex-col gap-2">
             {(itemRows ?? []).map((it) => (
               <li key={it.position} className="rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700">
@@ -215,13 +215,13 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {isCreator && recResult && recResult.places.length > 0 && (request.status === "recommended" || request.status === "confirmed") && (
         <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">{request.status === "confirmed" ? "일정 다시 정하기" : "일정 확정하기"}</h2>
+          <h2 className="mb-2 text-sm font-medium">{request.status === "confirmed" ? "코스 다시 정하기" : "코스 확정하기"}</h2>
           <OutingBuilder
             groupId={id}
             requestId={rid}
             candidates={recResult.places.map((p) => ({ place_id: p.place_id, name: p.name }))}
             defaultMainId={recResult.places[Math.min(leader, recResult.places.length) - 1].place_id}
-            meals={mealOptions.map((m) => ({ value: m.value, label: m.label }))}
+            meals={MEALS.map((m) => ({ value: m.value, label: m.label }))}
           />
         </section>
       )}

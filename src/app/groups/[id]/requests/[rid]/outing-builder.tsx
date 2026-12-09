@@ -20,7 +20,7 @@ interface Picked extends Nearby {
 }
 
 /**
- * 요청을 만든 사람이 일정을 정한다: 추천 장소 하나(주 장소) + 주변 식당·카페를 순서대로.
+ * 요청을 만든 사람이 코스를 정한다: 추천 장소 하나(주 장소) + 주변 식당·카페를 순서대로.
  * 시간 배정은 없고 순서만 정한다. 식당·카페는 카카오 장소 검색 결과에서 고른다.
  */
 export function OutingBuilder({
@@ -168,7 +168,7 @@ export function OutingBuilder({
 
       {state.error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{state.error}</p>}
       <button type="submit" disabled={pending} className="rounded-lg bg-zinc-900 px-4 py-3 text-white disabled:opacity-60 dark:bg-white dark:text-zinc-900">
-        {pending ? "확정하는 중…" : "일정 확정하기"}
+        {pending ? "확정하는 중…" : "코스 확정하기"}
       </button>
     </form>
   );

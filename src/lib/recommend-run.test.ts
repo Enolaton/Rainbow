@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { eventsNear } from "./recommend-run.ts";
+import { congestionByPlace, congestNote, eventsNear, resultNotes } from "./recommend-run.ts";
+import { hourWindow } from "./time-window.ts";
 
 type Row = { title: string; category: string | null; venue: string | null; is_free: boolean | null; url: string | null; area_cd: string; start_date: string; end_date: string };
 
@@ -78,8 +79,42 @@ test("어림한 이동시간을 넣으면 '적게' 허용을 넘는 먼 곳이 �
   const all = [1, 2, 3, 4, 5, 6, 7, 8].map(mk);
   const coords = new Map(all.map((p) => [p.id, { lat: p.id >= 6 ? 37.5 + p.id * 0.001 : 38 + p.id * 0.1, lng: 127 }]));
   const people = [person("a", "little")];
-  const input = { groupType: "friends" as const, budgetBand: 2, purpose: "both" as const, people, places: all };
+  const input = { groupType: "friends" as const, budgetBand: 3, purposes: [] as string[], people, places: all };
   const est = estimateMatrix(all, people, new Map([["a", { lat: 37.5, lng: 127 }]]), coords);
   assert.deepEqual(shortlist(input, 3).map((p) => p.id).sort(), [1, 2, 3]);
   assert.deepEqual(shortlist({ ...input, travel: est }, 3).map((p) => p.id).sort(), [6, 7, 8]);
+});
+
+function rpcDb(result: { data: unknown; error: unknown }, calls: unknown[] = []) {
+  return { rpc: (name: string, args: unknown) => (calls.push({ name, args }), Promise.resolve(result)) } as never;
+}
+
+test("혼잡도 추정: 일정 날짜의 요일과 시각 구간으로 RPC 를 부르고, 장소별로 추정한다", async () => {
+  const calls: unknown[] = [];
+  const rows = [
+    { place_id: 1, same_dow: [{ d: "2026-12-05", v: "3" }], prior: "1", total_days: 3 },
+    { place_id: 2, same_dow: [], prior: "2", total_days: 2 }, // 같은 요일 관측 없음 → 근거 없음
+  ];
+  const map = await congestionByPlace(rpcDb({ data: rows, error: null }, calls), "2026-12-12", hourWindow(14, 17));
+  assert.deepEqual(calls, [{ name: "congestion_days", args: { p_hours: [14, 15, 16], p_dow: 6 } }]); // 12-12 는 토요일
+  assert.ok(map.has(1) && !map.has(2));
+  assert.equal(map.get(1)?.days, 1);
+});
+
+test("혼잡도 추정: RPC 가 실패해도 빈 결과로 이어 간다(추천은 막지 않는다)", async () => {
+  const map = await congestionByPlace(rpcDb({ data: null, error: { code: "X" } }), "2026-12-12", hourWindow(null, null));
+  assert.equal(map.size, 0);
+});
+
+test("혼잡도 기준 문구와 결과 안내", () => {
+  assert.equal(congestNote("2026-12-12", 14, 18, hourWindow(14, 18)), "토요일 14시~18시");
+  assert.equal(congestNote("2026-12-12", null, null, hourWindow(null, null)), "토요일 시각 미정(10~20시) 기준");
+  assert.equal(congestNote("2026-12-12", 14, null, hourWindow(14, null)), "토요일 14~17시");
+
+  const none = resultNotes(["P", "A"], null, null, hourWindow(null, null), false);
+  assert.ok(none.some((n) => n.includes("혼잡도는 아직 데이터를 쌓는 중")));
+  assert.ok(none.some((n) => n.includes("날씨는 오늘 일정에만")));
+  const def = resultNotes(["C", "P"], null, null, hourWindow(null, null), true);
+  assert.deepEqual(def, ["만나는 시간이 정해지지 않아 낮 시간대(10~20시) 평소 혼잡도로 계산했어요."]);
+  assert.deepEqual(resultNotes(["C"], 14, 18, hourWindow(14, 18), true), []);
 });
