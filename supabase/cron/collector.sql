@@ -40,7 +40,7 @@ select cron.schedule(
 select cron.schedule(
   'purge-congestion',
   '5 19 * * *',
-  $ select private.purge_old_congestion(366); $
+  $$ select private.purge_old_congestion(366); $
 );
 
 -- 확인 / 중지
