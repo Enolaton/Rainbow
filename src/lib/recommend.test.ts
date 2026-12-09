@@ -256,11 +256,12 @@ test("이동 정보가 일부 장소에만 있으면 이동 항목을 빼고 비
   assert.ok(r.ranked.every((x) => x.parts.D === undefined && x.max_minutes === null || x.place_id === 1));
 });
 
-test("정보가 없는 항목은 중립 0.5 로 두고, 점수는 0~1 이다", () => {
+test("정보가 없는 항목은 중립 0.5(혼잡도는 항목째 제외)로 두고, 점수는 0~1 이다", () => {
   const sparse = place({ id: 1, congest_lvl: null, cmrcl_age_rate: null, pay_cnt: null, cmrcl_by_category: null });
   const r = scorePlaces(base([sparse], [person({ id: "a" })]));
   const s = r.ranked[0];
-  assert.equal(s.parts.C, 0.5);
+  assert.equal(s.parts.C, undefined); // 혼잡도 근거가 어디에도 없으면 항목째 뺀다
+  assert.ok(!r.used.includes("C"));
   assert.equal(s.parts.A, 0.5);
   assert.equal(s.parts.B, 0.5);
   assert.ok(s.score >= 0 && s.score <= 1);
@@ -375,4 +376,34 @@ test("혼잡도 점수: 평균 단계(congest_avg)가 있으면 그것으로, �
   assert.ok(Math.abs((placeCongestion({ congest_lvl: "보통", congest_avg: 1 }) as number) - (1 - 1 / 3)) < 1e-9);
   assert.equal(placeCongestion({ congest_lvl: "붐빔" }), 0);
   assert.equal(placeCongestion({ congest_lvl: null }), null);
+});
+
+test("혼잡도: 일부 장소에만 근거가 없으면 그 장소만 중립 0.5 로 두고 항목은 쓴다", () => {
+  const known = place({ id: 1, congest_lvl: "여유", congest_avg: 0, congest_days: 4 });
+  const unknown = place({ id: 2, congest_lvl: null, congest_avg: null });
+  const r = scorePlaces(base([known, unknown], [person({ id: "a" })]));
+  assert.ok(r.used.includes("C"));
+  assert.equal(r.ranked.find((x) => x.place_id === 1)?.parts.C, 1);
+  assert.equal(r.ranked.find((x) => x.place_id === 2)?.parts.C, 0.5);
+});
+
+test("혼잡도 설명: 누적 추정이면 기준 문구와 관측 일수를, 아니면 현재 단계를 보여 준다", () => {
+  const est = place({ id: 1, congest_lvl: "여유", congest_avg: 0, congest_days: 4 });
+  const r = scorePlaces({ ...base([est], [person({ id: "a" })]), congestNote: "토요일 14~18시" });
+  const line = r.ranked[0].reasons.find((x) => x.includes("혼잡도"));
+  assert.equal(line, "토요일 14~18시 혼잡도는 ‘여유’이에요 (같은 요일 4일 관측).");
+  const now = place({ id: 1, congest_lvl: "여유" });
+  const r2 = scorePlaces(base([now], [person({ id: "a" })]));
+  assert.equal(r2.ranked[0].reasons.find((x) => x.includes("혼잡도")), "현재 혼잡도는 ‘여유’이에요.");
+});
+
+test("날씨를 쓰지 않으면(오늘이 아닌 날짜) 비 오는 날 야외 장소도 제외하지 않고 날씨 항목을 뺀다", () => {
+  const rainyPark = place({ id: 1, category: "공원", precpt_type: "비", precipitation: 2 });
+  const withWeather = scorePlaces(base([rainyPark], [person({ id: "a" })]));
+  assert.equal(withWeather.ranked.length, 0);
+  const without = scorePlaces({ ...base([rainyPark], [person({ id: "a" })]), useWeather: false });
+  assert.equal(without.ranked.length, 1);
+  assert.ok(!without.used.includes("W"));
+  assert.equal(without.ranked[0].parts.W, undefined);
+  assert.equal(without.excluded.weather, 0);
 });

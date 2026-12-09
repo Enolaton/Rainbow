@@ -2,6 +2,7 @@
 // 다른 사람의 출발지는 RLS 로 숨겨져 있어 service role 이 필요하다. 호출한 쪽이 요청의 참여자임을 먼저 확인해야 한다.
 // 점수 계산은 recommend.ts(순수 함수), 이동시간 조회는 kakao-routes.ts.
 
+import { dowOf, estimateFromDays } from "./congestion-profile.ts";
 import { travelTime } from "./kakao-routes.ts";
 import {
   ageBandOf,
@@ -14,6 +15,8 @@ import {
   type Scored,
   type TravelMatrix,
 } from "./recommend.ts";
+import { todayKst } from "./outings.ts";
+import { hourWindow, windowLabel, type HourWindow } from "./time-window.ts";
 import { estimateMinutes, haversineKm, parseTolerance } from "./travel.ts";
 import { createAdminClient } from "./supabase/admin.ts";
 
@@ -60,7 +63,7 @@ export async function runRecommendation(requestId: string, opts: { force?: boole
 
   const { data: request } = await db
     .from("outing_requests")
-    .select("id, group_id, budget_band, purposes, status, target_date")
+    .select("id, group_id, budget_band, purposes, status, target_date, start_hour, end_hour")
     .eq("id", requestId)
     .maybeSingle();
   if (!request) return { ok: false, reason: "state" };
@@ -176,9 +179,71 @@ export async function eventsNear(
   return out;
 }
 
+const DOW_LABEL = ["일", "월", "화", "수", "목", "금", "토"];
+
+/** 혼잡도 설명 앞에 붙일 기준. 예: "토요일 14시~18시", "토요일 시각 미정(10~20시) 기준". */
+export function congestNote(date: string, startHour: number | null, endHour: number | null, w: HourWindow): string {
+  const dow = `${DOW_LABEL[dowOf(date)]}요일`;
+  if (w.basis === "default") return `${dow} 시각 미정(10~20시) 기준`;
+  const first = w.hours[0];
+  const last = w.hours[w.hours.length - 1] + 1;
+  return w.basis === "range" ? `${dow} ${windowLabel(startHour, endHour)}` : `${dow} ${first}~${last}시`;
+}
+
+/** 결과 화면에 한 줄로 알릴 사항: 시각 미정 기준, 혼잡도·날씨를 점수에 쓰지 못한 이유. */
+export function resultNotes(
+  used: string[],
+  startHour: number | null,
+  endHour: number | null,
+  w: HourWindow,
+  weatherOn: boolean,
+): string[] {
+  const notes: string[] = [];
+  if (!used.includes("C")) notes.push("혼잡도는 아직 데이터를 쌓는 중이라 이번 점수에는 반영하지 못했어요.");
+  else if (w.basis === "default") notes.push("만나는 시간이 정해지지 않아 낮 시간대(10~20시) 평소 혼잡도로 계산했어요.");
+  else if (w.basis !== "range") notes.push(`만나는 시간이 일부만 정해져 ${w.hours[0]}~${w.hours[w.hours.length - 1] + 1}시 평소 혼잡도로 계산했어요.`);
+  if (!weatherOn) notes.push("날씨는 오늘 일정에만 반영해요. 다른 날짜는 예보 연동 전이라 점수에 넣지 않았어요.");
+  return notes;
+}
+
+/**
+ * 장소별 혼잡도 추정. 누적 기록(congestion_hourly)에서 일정 날짜와 같은 요일, 시각 구간의 평소 혼잡도를 낸다.
+ * 근거가 없는 장소는 맵에 없다(점수에서 중립 또는 항목 제외).
+ */
+export async function congestionByPlace(
+  db: Db,
+  date: string,
+  w: HourWindow,
+): Promise<Map<number, NonNullable<ReturnType<typeof estimateFromDays>>>> {
+  const out = new Map<number, NonNullable<ReturnType<typeof estimateFromDays>>>();
+  const { data, error } = await db.rpc("congestion_days", { p_hours: w.hours, p_dow: dowOf(date) });
+  if (error || !data) {
+    console.error("congestion_days failed:", error?.code ?? "no data");
+    return out; // 혼잡도를 못 읽어도 추천은 한다(혼잡도 항목만 빠진다)
+  }
+  const asOf = todayKst();
+  for (const row of data as { place_id: number; same_dow: { d: string; v: number }[]; prior: number | string | null }[]) {
+    const est = estimateFromDays(
+      row.same_dow.map((x) => ({ day: x.d, v: Number(x.v) })),
+      row.prior === null ? null : Number(row.prior),
+      asOf,
+    );
+    if (est) out.set(row.place_id, est);
+  }
+  return out;
+}
+
 async function compute(
   db: Db,
-  request: { id: string; group_id: string; budget_band: number; purposes: string[]; target_date: string },
+  request: {
+    id: string;
+    group_id: string;
+    budget_band: number;
+    purposes: string[];
+    target_date: string;
+    start_hour: number | null;
+    end_hour: number | null;
+  },
   userIds: string[],
   exclude: Set<number>,
 ): Promise<string> {
@@ -190,7 +255,7 @@ async function compute(
       db.from("group_members").select("user_id, likes, dislikes").eq("group_id", request.group_id).in("user_id", userIds),
       db.from("places").select("id, area_cd, area_nm, category, lat, lng, tags"),
       db.from("latest_snapshots").select(
-        "place_id, congest_lvl, cmrcl_age_rate, cmrcl_by_category, pay_cnt, pay_amt_min, pay_amt_max, temp, precipitation, precpt_type, pm10, pm25, air_idx, weather_alerts",
+        "place_id, cmrcl_age_rate, cmrcl_by_category, pay_cnt, pay_amt_min, pay_amt_max, temp, precipitation, precpt_type, pm10, pm25, air_idx, weather_alerts",
       ),
     ]);
   if (!group || !inputs || !profiles || !places || !snaps) throw new Error("데이터를 읽지 못했어요");
@@ -223,30 +288,39 @@ async function compute(
   if (people.length !== userIds.length) throw new Error("입력이 빠진 참여자가 있어요");
 
   const snapOf = new Map(snaps.map((s) => [s.place_id, s]));
-  // TODO(혼잡도 연결 단계): 지금은 모든 날짜에 최신 스냅샷의 현재 단계를 쓴다(참고용). 요일·시간대 평균(congestion_hourly)으로 바꾼다.
+
+  // 혼잡도: 일정 날짜의 요일·시각 구간에 맞춰 누적 기록(congestion_hourly)에서 추정한다. 현재 값으로 대신하지 않는다.
+  const window = hourWindow(request.start_hour, request.end_hour);
+  const congestion = await congestionByPlace(db, request.target_date, window);
+  // 날씨: 지금 날씨는 오늘 일정에만 쓴다. 다른 날짜는 기상청 예보 연동 전이라 점수·제외 규칙에서 뺀다.
+  const weatherOn = request.target_date === todayKst();
+
   const coords = new Map(places.map((p) => [p.id, p]));
   const placeInfos: PlaceInfo[] = places.flatMap((p) => {
     const s = snapOf.get(p.id);
     if (!s || p.lat === null || p.lng === null) return []; // 실시간 데이터가 없는 장소는 추천하지 않는다
+    const cg = congestion.get(p.id) ?? null;
     return [
       {
         id: p.id,
         name: p.area_nm,
         category: p.category,
         tags: p.tags ?? [],
-        congest_lvl: s.congest_lvl,
+        congest_lvl: cg?.level ?? null,
+        congest_avg: cg?.avg ?? null,
+        congest_days: cg?.days ?? null,
         cmrcl_age_rate: s.cmrcl_age_rate,
         cmrcl_by_category: s.cmrcl_by_category,
         pay_cnt: s.pay_cnt,
         pay_amt_min: s.pay_amt_min === null ? null : Number(s.pay_amt_min),
         pay_amt_max: s.pay_amt_max === null ? null : Number(s.pay_amt_max),
-        temp: s.temp === null ? null : Number(s.temp),
-        precipitation: s.precipitation === null ? null : Number(s.precipitation),
-        precpt_type: s.precpt_type,
-        pm10: s.pm10 === null ? null : Number(s.pm10),
-        pm25: s.pm25 === null ? null : Number(s.pm25),
-        air_idx: s.air_idx,
-        weather_alerts: s.weather_alerts,
+        temp: weatherOn && s.temp !== null ? Number(s.temp) : null,
+        precipitation: weatherOn && s.precipitation !== null ? Number(s.precipitation) : null,
+        precpt_type: weatherOn ? s.precpt_type : null,
+        pm10: weatherOn && s.pm10 !== null ? Number(s.pm10) : null,
+        pm25: weatherOn && s.pm25 !== null ? Number(s.pm25) : null,
+        air_idx: weatherOn ? s.air_idx : null,
+        weather_alerts: weatherOn ? s.weather_alerts : null,
       },
     ];
   });
@@ -257,6 +331,8 @@ async function compute(
     purposes: request.purposes ?? [],
     people,
     places: placeInfos,
+    congestNote: congestNote(request.target_date, request.start_hour, request.end_hour, window),
+    useWeather: weatherOn,
   };
 
   const startCoords = new Map(people.map((p) => [p.id, starts.get(startOfPerson.get(p.id)!)!]));
@@ -312,7 +388,14 @@ async function compute(
       result: {
         places: top,
         events,
-        meta: { weights: result.weights, adjustments: result.adjustments, used: result.used, excluded: result.excluded, travel_used: result.used.includes("D") },
+        meta: {
+          weights: result.weights,
+          adjustments: result.adjustments,
+          used: result.used,
+          excluded: result.excluded,
+          travel_used: result.used.includes("D"),
+          notes: resultNotes(result.used, request.start_hour, request.end_hour, window, weatherOn),
+        },
       },
     })
     .select("id")

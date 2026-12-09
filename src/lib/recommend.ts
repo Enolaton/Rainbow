@@ -43,6 +43,8 @@ export interface PlaceInfo {
    * congest_lvl 은 이 평균에 가장 가까운 서울시 단계 이름이다.
    */
   congest_avg?: number | null;
+  /** congest_avg 의 근거가 된 같은 요일 관측 일수. 있으면 설명에 "관측 N일"로 보여 준다. */
+  congest_days?: number | null;
   cmrcl_age_rate: Record<string, number> | null;
   cmrcl_by_category: CommerceCategory[] | null;
   pay_cnt: number | null;
@@ -90,6 +92,13 @@ export interface EngineInput {
   weightsOverride?: Weights;
   /** 취향 점수 P 에서 목적이 차지하는 비율. 비중 비교용이며 서비스 코드는 넘기지 않는다(기본 PURPOSE_SHARE). */
   purposeShare?: number;
+  /** 혼잡도 설명 앞에 붙일 기준 문구. 예: "토요일 14시~18시", "시각 미정(10~20시) 기준". 없으면 "평소". */
+  congestNote?: string;
+  /**
+   * 날씨(W)를 점수에 쓸지. 기본 true. 오늘이 아닌 날짜는 예보 연동 전이라 false 로 두고, 현재 날씨로 대신하지 않는다.
+   * false 면 날씨 제외(야외 장소 제외 규칙)와 날씨 점수를 모두 쓰지 않는다.
+   */
+  useWeather?: boolean;
 }
 
 export interface Scored {
@@ -427,7 +436,7 @@ export function scorePlaces(input: EngineInput): EngineResult {
   const fits = new Map<number, TravelFit[]>();
   const maxMinutes = new Map<number, number>();
   for (const place of input.places) {
-    if (weatherBlocked(place)) {
+    if (input.useWeather !== false && weatherBlocked(place)) {
       excluded.weather++;
       continue;
     }
@@ -472,18 +481,23 @@ export function scorePlaces(input: EngineInput): EngineResult {
   const normA = minMax(candidates.map((p) => raw.get(p.id)!.A));
 
   // 3) 가중합. 근거 없는 항목(혼잡도·연령대·예산 정보 없음)은 중립 0.5 로 두고 그렇다고 알린다.
-  const used: PartKey[] = (["C", "A", "P", "W", "B"] as PartKey[]).concat(useD ? ["D"] : []);
+  // 혼잡도는 어느 후보에도 근거(누적 관측)가 없으면 항목째 뺀다. 일부에만 없으면 그 장소만 중립으로 둔다.
+  const useC = candidates.some((p) => raw.get(p.id)!.C !== null);
+  const useW = input.useWeather !== false;
+  const used: PartKey[] = (["C", "A", "P", "W", "B"] as PartKey[])
+    .filter((k) => (k !== "C" || useC) && (k !== "W" || useW))
+    .concat(useD ? ["D"] : []);
   const wsum = used.reduce((a, k) => a + weights[k], 0);
 
   const ranked = candidates.map((place): Scored => {
     const r = raw.get(place.id)!;
     const parts: Partial<Record<PartKey, number>> = {
-      C: r.C ?? 0.5,
       A: normA(r.A) ?? 0.5,
       P: r.P,
-      W: r.W,
       B: r.B ?? 0.5,
     };
+    if (useW) parts.W = r.W;
+    if (useC) parts.C = r.C ?? 0.5;
     if (useD) parts.D = travelScore(fits.get(place.id)!);
     const score = Math.max(0, used.reduce((a, k) => a + weights[k] * (parts[k] ?? 0), 0) / wsum - overBudgetPenalty(place, budgetBand));
     for (const k of Object.keys(parts) as PartKey[]) parts[k] = round2(parts[k] as number);
@@ -493,7 +507,7 @@ export function scorePlaces(input: EngineInput): EngineResult {
       category: place.category,
       score: round2(score),
       parts,
-      reasons: explain(place, r, parts, weights, used, maxMinutes.get(place.id) ?? null, budgetBand, people.length, purposes),
+      reasons: explain(place, r, parts, weights, used, maxMinutes.get(place.id) ?? null, budgetBand, people.length, purposes, input.congestNote),
       congest_lvl: place.congest_lvl,
       max_minutes: maxMinutes.get(place.id) ?? null,
     };
@@ -562,13 +576,18 @@ function explain(
   budgetBand: number,
   headcount: number,
   purposes: readonly string[],
+  congestNote?: string,
 ): string[] {
   const matched = purposes
     .filter((p) => PURPOSE_INTERESTS[p] && !SLOT_PURPOSES.includes(p) && purposeFit(p, place) >= COVER_FIT)
     .map((p) => PURPOSE_LABEL[p]);
   const lines: Record<PartKey, string | null> = {
     C:
-      raw.C === null ? null : `현재 혼잡도는 ‘${place.congest_lvl}’이에요.`,
+      raw.C === null
+        ? null
+        : place.congest_days
+          ? `${congestNote ?? "평소"} 혼잡도는 ‘${place.congest_lvl}’이에요 (같은 요일 ${place.congest_days}일 관측).`
+          : `현재 혼잡도는 ‘${place.congest_lvl}’이에요.`,
     A: raw.A === null ? null : "참여자 연령대의 소비 비중이 높은 곳이에요.",
     P: matched.length > 0 ? `고른 목적(${matched.join("·")})에 잘 맞는 곳이에요.` : "취향과 오늘의 기분에 잘 맞아요.",
     D: maxMinutes === null ? null : headcount > 1 ? `가장 오래 걸리는 사람도 약 ${maxMinutes}분이에요.` : `이동은 약 ${maxMinutes}분이에요.`,

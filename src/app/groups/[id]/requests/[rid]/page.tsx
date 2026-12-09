@@ -5,6 +5,7 @@ import type { PublicMember } from "@/lib/groups";
 import { budgetLabel, isUuid, MEALS, moodLabel, purposesLabel, todayKst } from "@/lib/outings";
 import { RecommendationCards, type RecommendationResult } from "@/components/recommendation-cards";
 import { createClient } from "@/lib/supabase/server";
+import { windowLabel } from "@/lib/time-window";
 import { toleranceLabel } from "@/lib/travel";
 import { ConditionForm } from "./condition-form";
 import { RequestLive } from "./live";
@@ -31,7 +32,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   // 멤버가 아니면 RLS 때문에 행이 보이지 않는다.
   const { data: request } = await supabase
     .from("outing_requests")
-    .select("id, group_id, created_by, target_date, budget_band, purposes, status")
+    .select("id, group_id, created_by, target_date, start_hour, end_hour, budget_band, purposes, status")
     .eq("id", rid)
     .eq("group_id", id)
     .maybeSingle();
@@ -103,7 +104,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
           {STATUS_LABEL[request.status] ?? request.status} · 입력 {done}/{rows.length}명
         </p>
         <p className="mt-1 text-xs text-zinc-500">
-          {purposesLabel(request.purposes)} · 1인 {budgetLabel(request.budget_band)}
+          {windowLabel(request.start_hour, request.end_hour)} · {purposesLabel(request.purposes)} · 1인 {budgetLabel(request.budget_band)}
         </p>
       </div>
 
