@@ -1,6 +1,6 @@
 // 알파테스트: 고정 페르소나 10명(src/lib/personas.ts)으로 추천 엔진을 돌리고 기준에 맞는지 본다.
 // 실행: node --no-warnings --experimental-strip-types scripts/alpha-test.ts <데이터폴더> [날짜] [--no-events] [--hourly | --raw]
-//   데이터폴더에는 rows.json(장소 121곳, docs/PERSONAS.md 의 쿼리로 만든다)이 있어야 한다.
+//   데이터폴더에는 rows.json(장소 118곳, docs/PERSONAS.md 의 쿼리로 만든다)이 있어야 한다.
 //   행사 신호: 폴더에 ev_<날짜>.json(그날 장소별 행사 수)이 있으면 기본으로 쓴다(서비스 목표와 같은 조건). --no-events 로 끈다.
 //   혼잡도(셋 중 하나):
 //     --hourly  hourly.json(장소·날짜·시간별 단계, congestion_hourly 조회 결과)으로 최근 가중+관측 수 추정(congestion-profile.ts). 설계 방향이다.

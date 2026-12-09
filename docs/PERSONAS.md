@@ -21,7 +21,7 @@
 
 ## 실행
 
-운영 DB 의 장소 121곳 스냅샷(`rows.json`)이 필요하다. 열은 `id, area_nm, category, tags, congest_lvl, cmrcl_age_rate, cmrcl_by_category, pay_cnt, pay_amt_min, pay_amt_max, temp, precipitation, precpt_type, pm10, pm25, air_idx, weather_alerts, lat, lng` 이고 `npx supabase db query --remote --yes -o json` 으로 읽기 전용 조회한다. 행사를 반영하려면 그날 장소별 행사 수 `ev_<날짜>.json`(`{ rows: [{ place_id, category, n }] }`)도 둔다.
+운영 DB 의 장소 118곳 스냅샷(`rows.json`)이 필요하다. 열은 `id, area_nm, category, tags, congest_lvl, cmrcl_age_rate, cmrcl_by_category, pay_cnt, pay_amt_min, pay_amt_max, temp, precipitation, precpt_type, pm10, pm25, air_idx, weather_alerts, lat, lng` 이고 `npx supabase db query --remote --yes -o json` 으로 읽기 전용 조회한다. 행사를 반영하려면 그날 장소별 행사 수 `ev_<날짜>.json`(`{ rows: [{ place_id, category, n }] }`)도 둔다.
 
 ```powershell
 node --no-warnings --experimental-strip-types scripts/alpha-test.ts <데이터폴더> 2026-12-12
@@ -70,3 +70,4 @@ node --no-warnings --experimental-strip-types scripts/alpha-test.ts <데이터�
 
 - 2026-12-08: 일정을 오늘부터 30일 안으로 제한하고, 오늘 일정은 서울시 예측으로 혼잡도를 내도록 했다. 알파테스트에 `--today` 시나리오를 추가했다. 두 시나리오 모두 점검 64개 통과(미래 18곳, 오늘 17곳/30자리).
 - 2026-12-09: 서울시 예측 시나리오(`--today`)를 제거하고 일정 제한을 10일로 바꿨다. 행사 신호를 기본으로 켰고 `--hourly`(최근 가중+관측 수)·`--raw` 를 추가했다. 세 혼잡도 방식 모두 점검 64개 통과(행사 신호 포함, `--hourly` 17곳·나머지 18곳/30자리). 행사 신호 없이 돌리면 P05(액티비티)가 실패한다: 액티비티에 맞는 곳(종로·청계 관광특구, 연신내역, 건대입구역)이 예산·연령 점수로 밀린다.
+- 2026-12-09: 산 3곳(아차산·응봉산·청계산) 삭제 후 장소 118곳으로 다시 돌렸다. 점검 64개 모두 통과(시간별·기본). 상위 3곳이 바뀐 페르소나는 P03(청계산 → 뚝섬한강공원)과 P09(아차산 1위 → 어린이대공원 1위) 둘뿐이다. 카드 방식(항목 추가) 모의 결과는 `ITEMS_DESIGN.md` §7.
