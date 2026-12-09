@@ -73,7 +73,7 @@ export function OutingBuilder({
     });
 
   const items = [
-    { kind: "main", place_id: mainId },
+    { kind: "place", place_id: mainId },
     ...picked.map(({ kind, name, address, lat, lng, url }) => ({ kind, name, address, lat, lng, url })),
   ];
 

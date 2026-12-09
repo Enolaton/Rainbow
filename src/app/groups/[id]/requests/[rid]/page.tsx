@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import type { PublicMember } from "@/lib/groups";
-import { budgetLabel, isUuid, MEALS, moodLabel, purposesLabel, todayKst } from "@/lib/outings";
+import { budgetLabel, isUuid, moodLabel, purposesLabel, todayKst } from "@/lib/outings";
+import { ADDABLE_KINDS, KIND_LABELS, type ItemKind } from "@/lib/itinerary";
 import { RecommendationCards, type RecommendationResult } from "@/components/recommendation-cards";
 import { createClient } from "@/lib/supabase/server";
 import { windowLabel } from "@/lib/time-window";
@@ -174,7 +175,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
             {(itemRows ?? []).map((it) => (
               <li key={it.position} className="rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700">
                 <span className="text-xs text-zinc-500">
-                  {it.position}. {it.kind === "main" ? "갈 곳" : (MEALS.find((m) => m.value === it.kind)?.label ?? "")}
+                  {it.position}. {KIND_LABELS[it.kind as ItemKind] ?? ""}
                 </span>
                 <p className="font-medium">{it.name}</p>
                 {it.address && <p className="text-xs text-zinc-500">{it.address}</p>}
@@ -221,7 +222,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
             requestId={rid}
             candidates={recResult.places.map((p) => ({ place_id: p.place_id, name: p.name }))}
             defaultMainId={recResult.places[Math.min(leader, recResult.places.length) - 1].place_id}
-            meals={MEALS.map((m) => ({ value: m.value, label: m.label }))}
+            meals={ADDABLE_KINDS.map((k) => ({ value: k, label: KIND_LABELS[k] }))}
           />
         </section>
       )}

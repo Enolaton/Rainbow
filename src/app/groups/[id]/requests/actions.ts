@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { isUuid, parseConditionForm, parseRequestForm } from "@/lib/outings";
 import type { PublicMember } from "@/lib/groups";
-import { NEARBY_CATEGORIES, parseItems, type ItemKind, type Nearby, type NearbyCategory } from "@/lib/itinerary";
+import { ADDABLE_KINDS, NEARBY_CATEGORIES, parseItems, type Nearby, type NearbyCategory } from "@/lib/itinerary";
 import { searchNearby, searchStations } from "@/lib/kakao-local";
 import type { Region } from "@/lib/regions";
 import { runRecommendation } from "@/lib/recommend-run";
@@ -201,7 +201,7 @@ export async function confirmOutingAction(_prev: ConfirmState, form: FormData): 
 
   const { data: places } = await supabase.from("places").select("id, area_nm, lat, lng");
   const byId = new Map((places ?? []).map((p) => [p.id, p]));
-  const allowed = ["lunch", "dinner", "cafe", "drink"] as ItemKind[];
+  const allowed = ADDABLE_KINDS;
   const parsed = parseItems(
     form.get("items"),
     (id) => {
