@@ -6,7 +6,7 @@ import { requestPasswordReset, signInWithEmail, signUpWithEmail, type AuthFormSt
 type Mode = "signin" | "signup" | "forgot";
 
 const input = "w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 dark:border-zinc-700";
-const primary = "w-full rounded-lg bg-zinc-900 px-4 py-3 font-semibold text-white disabled:opacity-60 dark:bg-white dark:text-zinc-900";
+const primary = "w-full rounded-lg btn-primary px-4 py-3 font-semibold";
 const initial: AuthFormState = {};
 
 function Messages({ state }: { state: AuthFormState }) {

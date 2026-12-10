@@ -52,7 +52,7 @@ export function FirstPlaceForm({
       <button
         type="submit"
         disabled={pending || (changing && placeId === confirmedPlaceId)}
-        className="rounded-lg bg-zinc-900 px-4 py-3 text-white disabled:opacity-60 dark:bg-white dark:text-zinc-900"
+        className="rounded-lg btn-primary px-4 py-3"
       >
         {pending ? "확정하는 중…" : changing ? "첫 장소 바꾸기" : "첫 장소 확정하기"}
       </button>

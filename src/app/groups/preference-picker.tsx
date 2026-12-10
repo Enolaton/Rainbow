@@ -4,10 +4,10 @@ import { useState } from "react";
 import { INTERESTS } from "@/lib/profile";
 
 const chip =
-  "cursor-pointer rounded-full border border-zinc-300 px-3 py-1 text-sm has-[:checked]:bg-zinc-900 has-[:checked]:text-white dark:border-zinc-700 dark:has-[:checked]:bg-white dark:has-[:checked]:text-zinc-900";
+  "cursor-pointer rounded-full border border-zinc-300 px-3 py-1 text-sm has-[:checked]:bg-(--primary) has-[:checked]:text-(--on-primary) dark:border-zinc-700";
 
 const option =
-  "cursor-pointer rounded-lg border border-zinc-300 px-3 py-3 has-[:checked]:border-zinc-900 dark:border-zinc-700 dark:has-[:checked]:border-white";
+  "cursor-pointer rounded-lg border border-zinc-300 px-3 py-3 has-[:checked]:border-(--primary) dark:border-zinc-700";
 
 /** 이 그룹에서 쓸 취향을 고른다: 저장된 성향 불러오기, 또는 새로 체크하기. */
 export function PreferencePicker({ savedLikes, savedDislikes }: { savedLikes: string[]; savedDislikes: string[] }) {

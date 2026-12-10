@@ -8,7 +8,7 @@ import { saveCondition, type RequestFormState } from "../actions";
 import { RegionPicker } from "./region-picker";
 
 const chip =
-  "cursor-pointer rounded-lg border border-zinc-300 px-2 py-3 text-center text-sm has-[:checked]:border-zinc-900 has-[:checked]:bg-zinc-900 has-[:checked]:text-white dark:border-zinc-700 dark:has-[:checked]:border-white dark:has-[:checked]:bg-white dark:has-[:checked]:text-zinc-900";
+  "cursor-pointer rounded-lg border border-zinc-300 px-2 py-3 text-center text-sm has-[:checked]:border-(--primary) has-[:checked]:bg-(--primary) has-[:checked]:text-(--on-primary) dark:border-zinc-700";
 
 export interface ConditionDefaults {
   start_label: string;
@@ -102,7 +102,7 @@ export function ConditionForm({
       <button
         type="submit"
         disabled={pending}
-        className="rounded-lg bg-zinc-900 px-4 py-3 font-semibold text-white disabled:opacity-60 dark:bg-white dark:text-zinc-900"
+        className="rounded-lg btn-primary px-4 py-3 font-semibold"
       >
         {pending ? "저장 중…" : saved ? "조건 수정하기" : "조건 입력 완료"}
       </button>
