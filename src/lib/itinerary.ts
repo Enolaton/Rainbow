@@ -74,7 +74,9 @@ export function parseNearby(body: unknown, limit = 15): Nearby[] {
     if (!name || !p) continue;
     const road = typeof d.road_address_name === "string" ? d.road_address_name : "";
     const addr = typeof d.address_name === "string" ? d.address_name : "";
-    const url = typeof d.place_url === "string" && KAKAO_PLACE_URL.test(d.place_url) ? d.place_url : null;
+    // 카카오 검색 응답은 http:// 로 주므로 https 로 바꿔 받는다(링크는 https 만 허용한다).
+    const raw = typeof d.place_url === "string" ? d.place_url.replace(/^http:\/\//, "https://") : "";
+    const url = KAKAO_PLACE_URL.test(raw) ? raw : null;
     const { group, label } = parseCategory(d.category_name);
     out.push({ name, address: (road || addr).slice(0, 100), ...p, url, kind_label: label, group });
   }

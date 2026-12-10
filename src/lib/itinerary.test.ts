@@ -109,3 +109,12 @@ test("종류별 후보 거르기: 식당에서 술집·간식 등을 빼고, 술
   assert.ok(acceptsKind("cafe", "카페") && acceptsKind("cafe", "간식"));
   assert.ok(!acceptsKind("cafe", "유아") && !acceptsKind("cafe", ""));
 });
+
+test("parseNearby: 카카오가 http 로 준 장소 링크를 https 로 바꿔 받고, 다른 주소는 버린다", () => {
+  const doc = (place_url: string) => ({
+    documents: [{ place_name: "가게", category_name: "음식점 > 카페", x: "126.94", y: "37.557", road_address_name: "서울 어딘가", address_name: "", place_url }],
+  });
+  assert.equal(parseNearby(doc("http://place.map.kakao.com/123"))[0].url, "https://place.map.kakao.com/123");
+  assert.equal(parseNearby(doc("https://place.map.kakao.com/123"))[0].url, "https://place.map.kakao.com/123");
+  assert.equal(parseNearby(doc("http://evil.example.com/123"))[0].url, null);
+});
