@@ -18,7 +18,7 @@ insert into auth.users (id) values ('${U}'),('${V}'),('${W}'),('${X}');
 insert into public.profiles (id, nickname, birth_year, consent_at) values ('${U}','u',1990,now()),('${V}','v',1990,now()),('${W}','w',1990,now()),('${X}','x',1990,now());
 insert into public.groups (id, name, type, owner_id) values ('${G}','g','friends','${U}');
 insert into public.group_members (group_id, user_id) values ('${G}','${U}'),('${G}','${V}'),('${G}','${W}'),('${G}','${X}');
-insert into public.outing_requests (id, group_id, created_by, target_date, budget_band, purposes, meals, status) values ('${R}','${G}','${U}', current_date, 3, '{}', '{lunch,dinner,cafe,drink}', 'confirmed');
+insert into public.outing_requests (id, group_id, created_by, target_date, budget_band, purposes, status) values ('${R}','${G}','${U}', current_date, 3, '{}', 'confirmed');
 insert into public.request_participants (request_id, user_id) values ('${R}','${U}'),('${R}','${V}'),('${R}','${W}');
 insert into public.outing_items (request_id, position, kind, name, lat, lng, status) values ('${R}',1,'place','첫장소',37.5,127.0,'confirmed');
 set session_replication_role = origin;`);
