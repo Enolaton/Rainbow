@@ -73,6 +73,11 @@ export function AddItemPanel({ groupId, requestId, lastName }: { groupId: string
                 <span className="min-w-0">
                   <span className="block truncate">{r.name}</span>
                   <span className="block truncate text-xs text-zinc-500">{r.kind_label}</span>
+                  {r.url && (
+                    <a href={r.url} target="_blank" rel="noopener noreferrer" className="text-xs underline">
+                      카카오맵에서 보기
+                    </a>
+                  )}
                 </span>
                 <AddButton busy={busyAdding} />
               </form>

@@ -515,7 +515,8 @@ export function scorePlaces(input: EngineInput): EngineResult {
 
   ranked.sort((a, b) => b.score - a.score || a.place_id - b.place_id);
   const byId = new Map(candidates.map((p) => [p.id, p]));
-  return { ranked: coverPurposes(ranked, purposes, byId), weights, adjustments, used, excluded };
+  // 점수에 쓰지 않은 항목(혼잡도 관측이 없거나 날씨·이동을 뺀 경우)의 비중 조정은 알리지 않는다. 쓰지도 않은 항목의 비중을 높였다고 말하면 사실이 아니다.
+  return { ranked: coverPurposes(ranked, purposes, byId), weights, adjustments: adjustments.filter((a) => used.includes(a.part)), used, excluded };
 }
 
 /** 이 이상 맞으면 그 목적에 맞는 곳(대표 장소)으로 본다. */

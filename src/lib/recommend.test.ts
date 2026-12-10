@@ -342,6 +342,16 @@ test("날씨·연령대 비중은 조건이 어떻든 비율이 바뀌지 않고
   assert.deepEqual(r.weights, WEIGHTS.friends);
 });
 
+test("점수에 쓰지 않은 항목은 비중을 조정했다고 알리지 않는다(혼잡도 관측이 없을 때 한적하게를 골라도)", () => {
+  const calm = [person({ id: "a", mood: "calm" })];
+  const none = scorePlaces(base([place({ id: 1, congest_lvl: null }), place({ id: 2, congest_lvl: null })], calm));
+  assert.ok(!none.used.includes("C"));
+  assert.ok(!none.adjustments.some((a) => a.part === "C"));
+  const some = scorePlaces(base([place({ id: 1 }), place({ id: 2 })], calm));
+  assert.ok(some.used.includes("C"));
+  assert.ok(some.adjustments.some((a) => a.part === "C"));
+});
+
 test("이유 문장에 개인을 가리키는 표현이 없다", () => {
   const people = adjInput().people.map((p, i) => ({ ...p, tolerance: "little" as const, mood: i === 0 ? "calm" : p.mood, likes: [], dislikes: [] }));
   const r = adjustWeights(adjInput({ people, budgetBand: 1 }));
