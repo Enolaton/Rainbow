@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import type { PublicMember } from "@/lib/groups";
 import { budgetLabel, isUuid, moodLabel, purposesLabel, todayKst } from "@/lib/outings";
-import { KIND_LABELS, likesNeeded, MAX_ITEMS, type ItemKind, type Reaction } from "@/lib/itinerary";
+import { deadlineLimit, deadlinePassed, KIND_LABELS, likesNeeded, MAX_CARDS_PER_ITEM, MAX_ITEMS, type ItemKind, type Reaction } from "@/lib/itinerary";
 import { PendingButton } from "@/components/pending-button";
 import { RecommendationCards, type RecommendationResult } from "@/components/recommendation-cards";
 import { currentUserId } from "@/lib/supabase/auth";
@@ -14,7 +14,8 @@ import { AddItemPanel } from "./add-item-panel";
 import { CardDeck } from "./card-deck";
 import { ConditionForm } from "./condition-form";
 import { FirstPlaceForm } from "./first-place-form";
-import { CancelItemButton, ConfirmCardButton } from "./item-controls";
+import { DeadlineCountdown } from "./deadline-countdown";
+import { CancelItemButton, ConfirmCardButton, ReselectForm } from "./item-controls";
 import { RemoveLastButton } from "./remove-last-button";
 import { RequestLive } from "./live";
 import { ShareButton } from "./share-button";
@@ -81,21 +82,26 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
     confirmed
       ? supabase
           .from("outing_items")
-          .select("position, kind, place_id, name, address, url")
+          .select("position, kind, place_id, name, address, url, confirm_how, final_likes")
           .eq("request_id", rid)
           .eq("status", "confirmed")
           .order("position")
       : Promise.resolve({ data: [] }),
     // 카드에 반응하는 중인 항목(있으면 하나뿐이다)
     confirmed
-      ? supabase.from("outing_items").select("id, kind").eq("request_id", rid).eq("status", "reacting").maybeSingle()
+      ? supabase
+          .from("outing_items")
+          .select("id, kind, status, deadline_at, close_reason")
+          .eq("request_id", rid)
+          .in("status", ["reacting", "closed"])
+          .maybeSingle()
       : Promise.resolve({ data: null }),
     confirmed
       ? supabase
           .from("item_cards")
           .select("id, name, address, url, label, reason, outing_items!inner(request_id, status)")
           .eq("outing_items.request_id", rid)
-          .eq("outing_items.status", "reacting")
+          .in("outing_items.status", ["reacting", "closed"])
           .order("ord")
       : Promise.resolve({ data: [] }),
     confirmed
@@ -103,7 +109,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
           .from("item_voters")
           .select("user_id, reacted, outing_items!inner(request_id, status)")
           .eq("outing_items.request_id", rid)
-          .eq("outing_items.status", "reacting")
+          .in("outing_items.status", ["reacting", "closed"])
       : Promise.resolve({ data: [] }),
     // 반응은 본인 행만 읽을 수 있다(RLS).
     confirmed
@@ -111,7 +117,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
           .from("item_reactions")
           .select("card_id, reaction, item_cards!inner(outing_items!inner(request_id, status))")
           .eq("item_cards.outing_items.request_id", rid)
-          .eq("item_cards.outing_items.status", "reacting")
+          .in("item_cards.outing_items.status", ["reacting", "closed"])
       : Promise.resolve({ data: [] }),
   ]);
 
@@ -121,6 +127,13 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   const iAmParticipant = rows.some((p) => p.user_id === myId);
   const allDone = rows.length > 0 && done === rows.length;
   const recResult = rec?.result as RecommendationResult | undefined;
+
+  // 마감이 지났는데 아직 안 닫힌 항목이면 지금 닫는다(주기 작업이 없어 읽을 때 판정한다). 닫히면 결과 화면으로 다시 읽는다.
+  // 닫지 못하면(오류) 무한히 되돌아가지 않도록 그대로 보여 준다.
+  if (openItem?.status === "reacting" && deadlinePassed(openItem.deadline_at)) {
+    const { data: settled, error: settleError } = await supabase.rpc("settle_outing_item", { p_item_id: openItem.id });
+    if (!settleError && settled && settled !== "reacting") redirect(here);
+  }
 
   // 추천 id·항목 id 를 알아야 읽을 수 있는 것만 두 번째로 함께 읽는다.
   const [{ data: voteRows }, { data: tallyData }] = await Promise.all([
@@ -143,6 +156,10 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   const myRating = (voteRows ?? []).find((v) => v.user_id === myId)?.rating ?? null;
   // 서울 기준 오늘이 일정 날짜 이후이고 코스가 확정됐으면 평가할 수 있다.
   const canRate = Boolean(rec) && iAmParticipant && request.status === "confirmed" && request.target_date <= todayKst();
+  const deadlineMax = deadlineLimit(request.target_date, request.start_hour);
+  const closedItem = openItem?.status === "closed";
+  const needed = likesNeeded(deckVoters.length);
+  const topCards = maxLikes > 0 ? deckCards.filter((c) => (likesOf.get(c.id) ?? 0) === maxLikes) : [];
   const canVote = Boolean(rec) && iAmParticipant && request.status === "recommended";
   const isCreator = request.created_by === myId;
   const items = itemRows ?? [];
@@ -186,6 +203,9 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
                     카카오맵에서 보기
                   </a>
                 )}
+                {it.confirm_how === "auto" && (
+                  <p className="mt-1 text-xs text-green-700 dark:text-green-400">투표 결과로 정해졌어요 · 좋아요 {it.final_likes ?? 0}표</p>
+                )}
                 {isCreator && !openItem && it.position === items.length && items.length > 1 && (
                   <RemoveLastButton groupId={id} requestId={rid} name={it.name ?? ""} />
                 )}
@@ -197,16 +217,37 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {openItem && (
         <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">함께 고르기 · {KIND_LABELS[openItem.kind as ItemKind] ?? ""}</h2>
-          {amVoter ? (
-            <CardDeck
-              key={openItem.id}
-              cards={deckCards.map((c) => ({ id: c.id, name: c.name, address: c.address, url: c.url, label: c.label, reason: c.reason }))}
-              initial={myReactions}
-            />
+          <h2 className="mb-2 text-sm font-medium">
+            {closedItem ? "투표 결과" : "함께 고르기"} · {KIND_LABELS[openItem.kind as ItemKind] ?? ""}
+          </h2>
+          {closedItem ? (
+            <p className="mb-3 rounded-lg bg-zinc-100 px-3 py-2 text-sm dark:bg-zinc-900" role="status">
+              {openItem.close_reason === "all_reacted" ? "모두 반응해서 투표를 닫았어요." : "투표 시간이 끝났어요."}{" "}
+              {maxLikes === 0
+                ? "좋아요를 받은 카드가 없어요."
+                : topCards.length > 1
+                  ? "좋아요 수가 같은 카드가 여러 곳이에요."
+                  : maxLikes < needed
+                    ? `좋아요가 기준(${needed}표)에 못 미쳤어요.`
+                    : ""}
+            </p>
+          ) : openItem.deadline_at ? (
+            <div className="mb-2">
+              <DeadlineCountdown itemId={openItem.id} deadlineAt={openItem.deadline_at} />
+            </div>
           ) : (
-            <p className="text-sm text-zinc-500">이번 항목에는 반응하지 않아요. 항목이 열린 뒤에 합류했다면 다음 항목부터 함께해요.</p>
+            <p className="mb-2 text-xs text-zinc-500">마감 없이 진행해요. 모두 반응하면 닫히고, 만든 사람이 바로 정할 수도 있어요.</p>
           )}
+          {!closedItem &&
+            (amVoter ? (
+              <CardDeck
+                key={openItem.id + ":" + deckCards.length}
+                cards={deckCards.map((c) => ({ id: c.id, name: c.name, address: c.address, url: c.url, label: c.label, reason: c.reason }))}
+                initial={myReactions}
+              />
+            ) : (
+              <p className="text-sm text-zinc-500">이번 항목에는 반응하지 않아요. 항목이 열린 뒤에 합류했다면 다음 항목부터 함께해요.</p>
+            ))}
 
           <ul className="mt-3 flex flex-col gap-1 text-xs text-zinc-500">
             {deckVoters.map((v) => (
@@ -219,9 +260,10 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
           {tally?.mine_done && tally.cards && (
             <div className="mt-4">
-              <h3 className="text-sm font-medium">지금까지 좋아요</h3>
+              <h3 className="text-sm font-medium">{closedItem ? "카드별 좋아요" : "지금까지 좋아요"}</h3>
               <p className="mt-0.5 text-xs text-zinc-500">
-                기준은 투표자 {deckVoters.length}명의 절반 이상({likesNeeded(deckVoters.length)}표)이에요. 아직 반응하지 않은 사람이 있으면 숫자가 더 늘 수 있어요.
+                기준은 투표자 {deckVoters.length}명의 절반 이상({needed}표)이에요.
+                {closedItem ? "" : " 아직 반응하지 않은 사람이 있으면 숫자가 더 늘 수 있어요."}
               </p>
               <ul className="mt-2 flex flex-col gap-2">
                 {deckCards.map((c) => {
@@ -233,22 +275,39 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
                         <span className="block truncate">{c.name}</span>
                         <span className="block text-xs text-zinc-500">
                           좋아요 {likes}
-                          {likes >= likesNeeded(deckVoters.length) && likes > 0 ? " · 기준 통과" : ""}
+                          {likes >= needed && likes > 0 ? " · 기준 통과" : ""}
                           {top ? " · 최다" : ""}
                         </span>
                       </span>
-                      {isCreator && top && <ConfirmCardButton groupId={id} requestId={rid} itemId={openItem.id} cardId={c.id} name={c.name} />}
+                      {isCreator && top && (
+                        <ConfirmCardButton
+                          groupId={id}
+                          requestId={rid}
+                          itemId={openItem.id}
+                          cardId={c.id}
+                          name={c.name}
+                          label={closedItem && maxLikes < needed ? "최다 좋아요로 정하기" : "여기로 정하기"}
+                        />
+                      )}
                     </li>
                   );
                 })}
               </ul>
               {maxLikes === 0 && <p className="mt-2 text-xs text-zinc-500">아직 좋아요를 받은 카드가 없어요.</p>}
-              {maxLikes > 0 && tally.cards.filter((c) => c.likes === maxLikes).length > 1 && (
+              {topCards.length > 1 && (
                 <p className="mt-2 text-xs text-zinc-500">좋아요 수가 같은 카드가 여러 곳이에요. {isCreator ? "그중 하나를 정해 주세요." : "만든 사람이 그중 하나를 정해요."}</p>
               )}
-              {!isCreator && maxLikes > 0 && <p className="mt-2 text-xs text-zinc-500">최다 좋아요 카드 중에서 만든 사람이 정해요.</p>}
+              {!isCreator && topCards.length === 1 && <p className="mt-2 text-xs text-zinc-500">최다 좋아요 카드로 만든 사람이 정해요.</p>}
             </div>
           )}
+          {isCreator && closedItem && maxLikes < needed && (
+            deckCards.length + 10 <= MAX_CARDS_PER_ITEM ? (
+              <ReselectForm groupId={id} requestId={rid} itemId={openItem.id} deadlineMax={deadlineMax} />
+            ) : (
+              <p className="mt-3 text-xs text-zinc-500">더 받을 후보가 없어요. 최다 좋아요로 정하거나 항목을 취소해 주세요.</p>
+            )
+          )}
+          {!isCreator && closedItem && <p className="mt-3 text-xs text-zinc-500">만든 사람이 정하거나 다시 고르고 있어요.</p>}
           {isCreator && <CancelItemButton groupId={id} requestId={rid} />}
         </section>
       )}
@@ -256,7 +315,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
       {isCreator && request.status === "confirmed" && !openItem && items.length > 0 && items.length < MAX_ITEMS && (
         <section className="w-full text-left">
           <h2 className="mb-2 text-sm font-medium">일정 추가하기</h2>
-          <AddItemPanel key={items.length} groupId={id} requestId={rid} lastName={items[items.length - 1].name ?? ""} />
+          <AddItemPanel key={items.length} groupId={id} requestId={rid} lastName={items[items.length - 1].name ?? ""} deadlineMax={deadlineMax} />
         </section>
       )}
 

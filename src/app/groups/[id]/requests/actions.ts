@@ -4,7 +4,18 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isUuid, parseConditionForm, parseRequestForm } from "@/lib/outings";
 import type { PublicMember } from "@/lib/groups";
-import { acceptsKind, ADDABLE_KINDS, KIND_CATEGORY, pickDeck, type ItemKind } from "@/lib/itinerary";
+import {
+  acceptsKind,
+  ADDABLE_KINDS,
+  deadlineLimit,
+  KIND_CATEGORY,
+  MAX_CARDS_PER_ITEM,
+  parseDeadlineHours,
+  pickDeck,
+  pickNextDeck,
+  type GroupTally,
+  type ItemKind,
+} from "@/lib/itinerary";
 import { searchNearby, searchStations } from "@/lib/kakao-local";
 import type { Region } from "@/lib/regions";
 import { runRecommendation } from "@/lib/recommend-run";
@@ -168,6 +179,10 @@ export async function rateAction(recommendationId: string, rating: number, group
 
 /** 카드 묶음을 고를 후보 풀 크기(카카오에서 이만큼 모아 그중 10장을 고른다). */
 const SEARCH_POOL = 30;
+/** "다시 선택"은 앞서 보여 준 카드를 뺀 나머지에서 고르므로 카카오가 줄 수 있는 만큼(15곳 × 3쪽) 넓게 찾는다. */
+const RESELECT_POOL = 45;
+/** 한 번에 이어 받는 카드 수 */
+const RESELECT_SIZE = 10;
 
 export interface ItemActionState {
   error?: string;
@@ -218,8 +233,14 @@ export async function openItemAction(_prev: ItemActionState, form: FormData): Pr
   const userId = await currentUserId(supabase);
   if (!userId) redirect(`/login?next=${encodeURIComponent(where.here)}`);
 
-  const { data: request } = await supabase.from("outing_requests").select("id, created_by, status").eq("id", where.requestId).maybeSingle();
+  const { data: request } = await supabase
+    .from("outing_requests")
+    .select("id, created_by, status, target_date, start_hour")
+    .eq("id", where.requestId)
+    .maybeSingle();
   if (!request || request.created_by !== userId) return { error: "요청을 찾을 수 없어요." };
+  const deadline = parseDeadlineHours(form.get("deadline_hours"), deadlineLimit(request.target_date, request.start_hour));
+  if (!deadline.ok) return { error: deadline.error };
   const { data: last } = await supabase
     .from("outing_items")
     .select("name, lat, lng")
@@ -238,6 +259,7 @@ export async function openItemAction(_prev: ItemActionState, form: FormData): Pr
     p_request_id: where.requestId,
     p_kind: kind,
     p_cards: pickDeck(found, last.name ?? "앞 장소"),
+    p_deadline_hours: deadline.hours,
   });
   if (error) return itemError("open_outing_item", error, where.here, "항목을 열지 못했어요.");
   revalidatePath(where.here);
@@ -245,6 +267,67 @@ export async function openItemAction(_prev: ItemActionState, form: FormData): Pr
 }
 
 /** 좋아요가 가장 많은 카드 중 하나로 항목을 확정한다(요청을 만든 사람만, 규칙은 DB 함수가 확인). */
+/**
+ * 닫힌 항목(동률·기준 미달)에서 "다시 선택": 이전 반응을 그대로 두고 새 카드 10장을 이어 받는다.
+ * 카드 순서는 모임의 분류별 반응(좋아요·싫어요)으로 정한다. 이미 보여 준 카드는 다시 내지 않는다.
+ */
+export async function reselectItemAction(_prev: ItemActionState, form: FormData): Promise<ItemActionState> {
+  const where = ids(form);
+  const itemId = form.get("item_id");
+  if (!where || typeof itemId !== "string" || !isUuid(itemId)) return { error: "다시 고를 수 없는 항목이에요." };
+
+  const supabase = await createClient();
+  const userId = await currentUserId(supabase);
+  if (!userId) redirect(`/login?next=${encodeURIComponent(where.here)}`);
+
+  const { data: request } = await supabase
+    .from("outing_requests")
+    .select("id, created_by, target_date, start_hour")
+    .eq("id", where.requestId)
+    .maybeSingle();
+  if (!request || request.created_by !== userId) return { error: "요청을 찾을 수 없어요." };
+  const deadline = parseDeadlineHours(form.get("deadline_hours"), deadlineLimit(request.target_date, request.start_hour));
+  if (!deadline.ok) return { error: deadline.error };
+
+  const [{ data: item }, { data: shown }, { data: scores }, { data: last }] = await Promise.all([
+    supabase.from("outing_items").select("id, kind, status").eq("id", itemId).eq("request_id", where.requestId).maybeSingle(),
+    supabase.from("item_cards").select("name, lat, lng").eq("item_id", itemId),
+    supabase.rpc("item_group_scores", { p_item_id: itemId }),
+    supabase
+      .from("outing_items")
+      .select("name, lat, lng")
+      .eq("request_id", where.requestId)
+      .eq("status", "confirmed")
+      .order("position", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+  const kind = item?.kind as ItemKind | undefined;
+  const category = kind ? KIND_CATEGORY[kind] : undefined;
+  if (!item || item.status !== "closed" || !kind || !category) return { error: "투표가 닫힌 항목에서만 다시 고를 수 있어요." };
+  if (!last || last.lat === null || last.lng === null) return { error: "먼저 첫 장소를 확정해 주세요." };
+  const already = shown ?? [];
+  if (already.length + RESELECT_SIZE > MAX_CARDS_PER_ITEM) {
+    return { error: "더 받을 후보가 없어요. 지금까지의 최다 좋아요로 정하거나 항목을 취소해 주세요." };
+  }
+
+  const found = await searchNearby({ lat: last.lat, lng: last.lng }, category, (n) => acceptsKind(kind, n.group), RESELECT_POOL);
+  if (found === null) return { error: `후보를 찾지 못했어요. ${GENERIC}` };
+  const deck = pickNextDeck(
+    found,
+    last.name ?? "앞 장소",
+    already.map((c) => ({ name: c.name, lat: Number(c.lat), lng: Number(c.lng) })),
+    (Array.isArray(scores) ? scores : []) as GroupTally[],
+    RESELECT_SIZE,
+  );
+  if (deck.length === 0) return { error: "더 받을 후보가 없어요. 지금까지의 최다 좋아요로 정하거나 항목을 취소해 주세요." };
+
+  const { error } = await supabase.rpc("reselect_outing_item", { p_item_id: itemId, p_cards: deck, p_deadline_hours: deadline.hours });
+  if (error) return itemError("reselect_outing_item", error, where.here, "다시 고르지 못했어요.");
+  revalidatePath(where.here);
+  return {};
+}
+
 export async function confirmItemAction(_prev: ItemActionState, form: FormData): Promise<ItemActionState> {
   const where = ids(form);
   const itemId = form.get("item_id");

@@ -145,3 +145,130 @@ export function reactErrorMessage(error: { code?: string; message?: string }): s
   if ((error.code === "P0001" || error.code === "P0002") && error.message) return error.message;
   return "저장하지 못했어요. 잠시 후 다시 시도해 주세요.";
 }
+
+// ---------------------------------------------------------------------------
+// 4단계: 마감과 다시 선택(docs/ITEMS_DESIGN.md §7 "제한 시간·마감 규칙")
+// ---------------------------------------------------------------------------
+
+/** 마감으로 고를 수 있는 가장 긴 시간(시간). */
+export const MAX_DEADLINE_HOURS = 24;
+/** 일정 시작까지 이 시간보다 적게 남으면 마감을 두지 않고 만든 사람이 바로 정한다(당일 일정 대비). */
+export const MIN_HOURS_FOR_DEADLINE = 3;
+/** 한 항목에 이어 받을 수 있는 카드의 합계(DB 의 item_cards.ord 한도와 같아야 한다). */
+export const MAX_CARDS_PER_ITEM = 40;
+
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+/**
+ * 만든 사람이 고를 수 있는 마감 시간의 상한(시간). 0 이면 마감을 두지 않는다.
+ * - 일정이 미래 날짜면 시작 시각(없으면 그 날 0시, 서울 시각)까지 남은 시간이 상한이고 24시간을 넘지 않는다.
+ * - 일정이 오늘(이전)이면 우선 상한을 두지 않는다(MVP 에서 추가). 시작 시각이 있고 3시간 미만 남았으면 마감을 두지 않는다.
+ * - 시작까지 3시간 미만이면 마감을 두지 않고 만든 사람이 바로 정한다.
+ */
+export function deadlineLimit(targetDate: string, startHour: number | null, now: Date = new Date()): number {
+  const today = new Date(now.getTime() + KST_OFFSET_MS).toISOString().slice(0, 10);
+  const hour = startHour ?? 0;
+  const startMs = Date.parse(`${targetDate}T${String(hour).padStart(2, "0")}:00:00+09:00`);
+  if (!Number.isFinite(startMs)) return 0;
+  const hoursLeft = (startMs - now.getTime()) / 3_600_000;
+  if (targetDate <= today) {
+    if (startHour !== null && hoursLeft < MIN_HOURS_FOR_DEADLINE) return 0;
+    return MAX_DEADLINE_HOURS;
+  }
+  if (hoursLeft < MIN_HOURS_FOR_DEADLINE) return 0;
+  return Math.min(MAX_DEADLINE_HOURS, Math.floor(hoursLeft));
+}
+
+/**
+ * 폼에서 받은 마감 시간(시간)을 확인한다. 상한이 0 이면 마감 없음(null)이다.
+ * 올바른 정수가 1~상한이 아니면 오류 문구를 돌려준다.
+ */
+export function parseDeadlineHours(raw: FormDataEntryValue | null, max: number): { ok: true; hours: number | null } | { ok: false; error: string } {
+  if (max <= 0) return { ok: true, hours: null };
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (!/^\d{1,2}$/.test(text)) return { ok: false, error: "투표 마감 시간을 골라 주세요." };
+  const hours = Number(text);
+  if (hours < 1 || hours > max) return { ok: false, error: `투표 마감은 1~${max}시간 중에서 골라 주세요.` };
+  return { ok: true, hours };
+}
+
+/** 마감까지 남은 시간을 사람이 읽는 문구로 바꾼다. 예: "5시간 12분", "40분", "1분 미만". 지났으면 null. */
+export function remainingLabel(ms: number): string | null {
+  if (!(ms > 0)) return null;
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "1분 미만";
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m}분`;
+  return m === 0 ? `${h}시간` : `${h}시간 ${m}분`;
+}
+
+/** DB 의 item_group_scores 가 돌려주는 분류별 반응 합계. */
+export interface GroupTally {
+  grp: string;
+  likes: number;
+  dislikes: number;
+  holds: number;
+}
+
+/** 안 본 분류에 주는 점수(탐색). 분류 반응 점수는 -1~1 이라 한 번이라도 좋아요가 많은 분류가 더 앞선다. */
+export const EXPLORE_BONUS = 0.3;
+/** 가까운 순에서 한 칸 멀어질 때마다 빼는 점수. */
+export const DISTANCE_STEP = 0.02;
+
+/** 분류 반응 점수 = (좋아요 − 싫어요) / 반응 수. 반응이 없으면 0. 보류도 반응 수에는 들어간다(싫지도 좋지도 않다는 뜻). */
+export function groupScore(t: GroupTally | undefined): number {
+  if (!t) return 0;
+  const total = t.likes + t.dislikes + t.holds;
+  return total === 0 ? 0 : (t.likes - t.dislikes) / total;
+}
+
+const cardKey = (c: { name: string; lat: number; lng: number }) => `${c.name}|${c.lat.toFixed(3)}|${c.lng.toFixed(3)}`;
+
+/**
+ * "다시 선택"에서 이어 줄 카드 묶음을 만든다. 이미 보여 준 카드는 빼고, 남은 후보를
+ * 점수 = 분류 반응 점수 + 탐색 보너스(아직 반응을 못 받은 분류) − 거리 감점(가까운 순에서 멀수록)로 정렬한다.
+ * 이유 문구는 점수에서 가장 큰 항으로 만든다. 거리는 보여 주지 않는다(결정 2026-12-10).
+ */
+export function pickNextDeck(
+  nearby: Nearby[],
+  baseName: string,
+  shown: { name: string; lat: number; lng: number }[],
+  tallies: GroupTally[],
+  size = DECK_SIZE,
+): DeckCard[] {
+  const seen = new Set(shown.map(cardKey));
+  const byGroup = new Map(tallies.map((t) => [t.grp, t]));
+  // 반응이 하나도 없으면(모두 안 누른 채 닫힌 경우) 탐색할 근거가 없으니 가까운 순을 지킨다.
+  const learning = tallies.some((t) => t.likes + t.dislikes + t.holds > 0);
+  const remaining = nearby.filter((n) => !seen.has(cardKey(n)));
+  const scored = remaining.map((n, i) => {
+    const tally = n.group ? byGroup.get(n.group) : undefined;
+    const known = tally !== undefined && tally.likes + tally.dislikes + tally.holds > 0;
+    const reaction = groupScore(tally);
+    const explore = learning && n.group && !known ? EXPLORE_BONUS : 0;
+    const score = reaction + explore - i * DISTANCE_STEP;
+    let reason = `${baseName}에서 가까운 순이에요`;
+    if (reaction > 0.2) reason = `모임에서 ${n.group} 반응이 좋았어요`;
+    else if (explore > 0 && explore >= Math.abs(reaction)) reason = "아직 못 본 종류예요";
+    return { n, score, reason, i };
+  });
+  scored.sort((a, b) => b.score - a.score || a.i - b.i);
+  return scored.slice(0, size).map(({ n, reason }) => ({
+    name: n.name,
+    address: n.address || null,
+    lat: n.lat,
+    lng: n.lng,
+    url: n.url,
+    label: n.kind_label || null,
+    grp: n.group || null,
+    reason,
+  }));
+}
+
+/** 마감 시각이 지났는지. 마감이 없거나 시각을 읽을 수 없으면 false. */
+export function deadlinePassed(deadlineAt: string | null | undefined, now: Date = new Date()): boolean {
+  if (!deadlineAt) return false;
+  const ms = Date.parse(deadlineAt);
+  return Number.isFinite(ms) && ms <= now.getTime();
+}
