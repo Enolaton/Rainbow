@@ -1,10 +1,21 @@
 "use client";
 
 import { useActionState, useState, useTransition } from "react";
+import { useFormStatus } from "react-dom";
 import { ADDABLE_KINDS, KIND_LABELS, type ItemKind, type Nearby } from "@/lib/itinerary";
 import { addItemAction, searchNearbyAction, type ItemActionState } from "../actions";
 
 const btn = "rounded-lg border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700";
+
+/** 눌린 줄의 버튼만 "담는 중…"으로 바꾼다(폼마다 따로 진행 상태를 본다). */
+function AddButton({ busy }: { busy: boolean }) {
+  const { pending } = useFormStatus();
+  return (
+    <button type="submit" disabled={pending || busy} className={btn}>
+      {pending ? "담는 중…" : "담기"}
+    </button>
+  );
+}
 
 /**
  * "일정 추가하기": 종류를 고르면 마지막 확정 항목 근처의 후보를 보여 주고, 하나를 담는다.
@@ -15,7 +26,7 @@ export function AddItemPanel({ groupId, requestId, lastName }: { groupId: string
   const [results, setResults] = useState<Nearby[] | null>(null);
   const [searchError, setSearchError] = useState("");
   const [searching, startSearch] = useTransition();
-  const [state, action, pending] = useActionState<ItemActionState, FormData>(addItemAction, {});
+  const [state, action, busyAdding] = useActionState<ItemActionState, FormData>(addItemAction, {});
 
   function search(k: ItemKind) {
     setKind(k);
@@ -36,7 +47,7 @@ export function AddItemPanel({ groupId, requestId, lastName }: { groupId: string
           <button
             key={k}
             type="button"
-            disabled={searching || pending}
+            disabled={searching || busyAdding}
             onClick={() => search(k)}
             className={`${btn} ${kind === k ? "border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-900" : ""}`}
           >
@@ -61,14 +72,9 @@ export function AddItemPanel({ groupId, requestId, lastName }: { groupId: string
                 <input type="hidden" name="item" value={JSON.stringify({ kind, name: r.name, address: r.address, lat: r.lat, lng: r.lng, url: r.url })} />
                 <span className="min-w-0">
                   <span className="block truncate">{r.name}</span>
-                  <span className="block truncate text-xs text-zinc-500">
-                    {r.kind_label}
-                    {r.distance !== null ? ` · ${r.distance}m` : ""}
-                  </span>
+                  <span className="block truncate text-xs text-zinc-500">{r.kind_label}</span>
                 </span>
-                <button type="submit" disabled={pending} className={btn}>
-                  {pending ? "담는 중…" : "담기"}
-                </button>
+                <AddButton busy={busyAdding} />
               </form>
             </li>
           ))}

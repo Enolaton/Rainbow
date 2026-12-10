@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { isUuid, parseConditionForm, parseRequestForm } from "@/lib/outings";
 import type { PublicMember } from "@/lib/groups";
-import { KIND_CATEGORY, parseNewItem, type ItemKind, type Nearby } from "@/lib/itinerary";
+import { acceptsKind, KIND_CATEGORY, parseNewItem, type ItemKind, type Nearby } from "@/lib/itinerary";
 import { searchNearby, searchStations } from "@/lib/kakao-local";
 import type { Region } from "@/lib/regions";
 import { runRecommendation } from "@/lib/recommend-run";
@@ -185,7 +185,7 @@ export async function searchNearbyAction(requestId: string, kind: string): Promi
     .maybeSingle();
   if (!last || last.lat === null || last.lng === null) return { items: [], error: "먼저 첫 장소를 확정해 주세요." };
 
-  const items = await searchNearby({ lat: last.lat, lng: last.lng }, category);
+  const items = await searchNearby({ lat: last.lat, lng: last.lng }, category, (n) => acceptsKind(kind as ItemKind, n.group));
   if (items === null) return { items: [], error: `검색하지 못했어요. ${GENERIC}` };
   return { items };
 }

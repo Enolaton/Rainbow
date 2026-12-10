@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ADDABLE_KINDS, ITEM_KINDS, KIND_CATEGORY, KIND_LABELS, NEARBY_CATEGORIES, parseNearby, parseNewItem } from "./itinerary.ts";
+import { acceptsKind, ADDABLE_KINDS, ITEM_KINDS, KIND_CATEGORY, KIND_LABELS, NEARBY_CATEGORIES, parseCategory, parseNearby, parseNewItem } from "./itinerary.ts";
 
 test("주변 검색 응답: 이름·좌표가 맞는 것만, 도로명 주소를 먼저 쓴다", () => {
   const body = {
@@ -28,11 +28,11 @@ test("주변 검색 응답: 이름·좌표가 맞는 것만, 도로명 주소를
     lat: 37.544,
     lng: 127.056,
     url: "https://place.map.kakao.com/1",
-    kind_label: "국밥",
-    distance: 120,
+    kind_label: "한식 · 국밥",
+    group: "한식",
   });
   assert.equal(r[1].url, null);
-  assert.equal(r[1].distance, null);
+  assert.equal(r[1].kind_label, "");
   assert.deepEqual(parseNearby(null), []);
 });
 
@@ -87,4 +87,25 @@ test("담을 수 있는 종류는 add_outing_item 이 받는 종류의 부분집
   const dbKinds = [...m[1].matchAll(/'([a-z]+)'/g)].map((x) => x[1]);
   for (const k of ADDABLE_KINDS) assert.ok(dbKinds.includes(k), k);
   assert.ok(!dbKinds.includes("place"));
+});
+
+test("분류 문구: 큰 분류를 먼저 보여 주고, 3단계는 음식 종류를 나누는 분류에서만 붙인다", () => {
+  const c = (s: unknown) => parseCategory(s);
+  assert.deepEqual(c("음식점 > 한식 > 곰탕"), { group: "한식", label: "한식 · 곰탕" });
+  assert.deepEqual(c("음식점 > 일식 > 참치회"), { group: "일식", label: "일식 · 참치회" });
+  assert.deepEqual(c("음식점 > 한식 > 육류,고기 > 불고기,두루치기"), { group: "한식", label: "한식 · 육류,고기" });
+  assert.deepEqual(c("음식점 > 분식 > 떡볶이 > 청년다방"), { group: "분식", label: "분식" }); // 가게 이름은 보여 주지 않는다
+  assert.deepEqual(c("음식점 > 술집 > 오뎅바 > 투다리"), { group: "술집", label: "술집" });
+  assert.deepEqual(c("음식점 > 샐러드"), { group: "샐러드", label: "샐러드" });
+  assert.deepEqual(c("음식점 > 한식"), { group: "한식", label: "한식" });
+  assert.deepEqual(c(undefined), { group: "", label: "" });
+});
+
+test("종류별 후보 거르기: 식당에서 술집·간식 등을 빼고, 술은 술집만, 카페는 카페·간식만", () => {
+  for (const g of ["한식", "일식", "양식", "중식", "분식", "치킨", "샐러드", "도시락"]) assert.ok(acceptsKind("restaurant", g), g);
+  for (const g of ["술집", "간식", "카페", "구내식당", "식품판매", "기사식당", ""]) assert.ok(!acceptsKind("restaurant", g), g);
+  assert.ok(acceptsKind("drink", "술집"));
+  assert.ok(!acceptsKind("drink", "한식"));
+  assert.ok(acceptsKind("cafe", "카페") && acceptsKind("cafe", "간식"));
+  assert.ok(!acceptsKind("cafe", "유아") && !acceptsKind("cafe", ""));
 });
