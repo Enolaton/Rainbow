@@ -239,12 +239,14 @@ export function pickNextDeck(
 ): DeckCard[] {
   const seen = new Set(shown.map(cardKey));
   const byGroup = new Map(tallies.map((t) => [t.grp, t]));
+  // 반응이 하나도 없으면(모두 안 누른 채 닫힌 경우) 탐색할 근거가 없으니 가까운 순을 지킨다.
+  const learning = tallies.some((t) => t.likes + t.dislikes + t.holds > 0);
   const remaining = nearby.filter((n) => !seen.has(cardKey(n)));
   const scored = remaining.map((n, i) => {
     const tally = n.group ? byGroup.get(n.group) : undefined;
     const known = tally !== undefined && tally.likes + tally.dislikes + tally.holds > 0;
     const reaction = groupScore(tally);
-    const explore = n.group && !known ? EXPLORE_BONUS : 0;
+    const explore = learning && n.group && !known ? EXPLORE_BONUS : 0;
     const score = reaction + explore - i * DISTANCE_STEP;
     let reason = `${baseName}에서 가까운 순이에요`;
     if (reaction > 0.2) reason = `모임에서 ${n.group} 반응이 좋았어요`;

@@ -291,3 +291,10 @@ test("deadlinePassed: 마감이 없거나 읽을 수 없으면 지나지 않은 
   assert.equal(deadlinePassed("2026-12-10T03:00:00Z", NOW), true);
   assert.equal(deadlinePassed("2026-12-09T00:00:00Z", NOW), true);
 });
+
+test("pickNextDeck: 반응이 하나도 없으면 탐색 보너스 없이 가까운 순이다", () => {
+  const nearby = [mk("가", "한식", 0), mk("나", "일식", 1), mk("다", "양식", 2)];
+  const deck = pickNextDeck(nearby, "신촌역", [], [{ grp: "한식", likes: 0, dislikes: 0, holds: 0 }], 10);
+  assert.deepEqual(deck.map((c) => c.name), ["가", "나", "다"]);
+  assert.ok(deck.every((c) => c.reason === "신촌역에서 가까운 순이에요"));
+});

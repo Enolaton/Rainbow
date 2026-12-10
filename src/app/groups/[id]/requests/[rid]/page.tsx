@@ -300,7 +300,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
               {!isCreator && topCards.length === 1 && <p className="mt-2 text-xs text-zinc-500">최다 좋아요 카드로 만든 사람이 정해요.</p>}
             </div>
           )}
-          {isCreator && closedItem && (
+          {isCreator && closedItem && maxLikes < needed && (
             deckCards.length + 10 <= MAX_CARDS_PER_ITEM ? (
               <ReselectForm groupId={id} requestId={rid} itemId={openItem.id} deadlineMax={deadlineMax} />
             ) : (
