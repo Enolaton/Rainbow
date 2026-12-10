@@ -63,7 +63,6 @@ export async function createRequest(_prev: RequestFormState, form: FormData): Pr
     p_end_hour: parsed.value.end_hour,
     p_budget_band: parsed.value.budget_band,
     p_purposes: parsed.value.purposes,
-    p_meals: parsed.value.meals,
     p_member_ids: parsed.value.member_ids,
   });
   if (error) {

@@ -42,7 +42,6 @@ test("요청: 정상 입력이면 만든 사람이 항상 포함되고 중복이
     end_hour: null,
     budget_band: 2,
     purposes: [],
-    meals: ["lunch", "dinner", "cafe", "drink"], // 끼니는 묻지 않고 전체를 넣는다
     member_ids: [A, B],
   });
 });

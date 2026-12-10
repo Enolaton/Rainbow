@@ -41,16 +41,6 @@ export type Purpose = (typeof PURPOSES)[number]["value"];
 
 export const MAX_PURPOSES = 3;
 
-/** 일정에 담을 수 있는 식당·카페 종류. DB 의 outing_requests.meals 허용 값과 같아야 한다(요청마다 전체가 들어간다). */
-export const MEALS = [
-  { value: "lunch", label: "점심" },
-  { value: "dinner", label: "저녁" },
-  { value: "cafe", label: "카페" },
-  { value: "drink", label: "술" },
-] as const;
-
-export type Meal = (typeof MEALS)[number]["value"];
-
 /** 고른 목적을 화면 순서대로 '·'로 잇는다. 고른 게 없으면 '골고루'. */
 export function purposesLabel(values: readonly string[] | null): string {
   const labels = PURPOSES.filter((p) => values?.includes(p.value)).map((p) => p.label);
@@ -92,7 +82,6 @@ export interface RequestInput {
   end_hour: number | null;
   budget_band: number;
   purposes: Purpose[];
-  meals: Meal[];
   member_ids: string[];
 }
 
@@ -135,11 +124,9 @@ export function parseRequestForm(
   const member_ids = [...new Set([creatorId, ...picked])].filter((id) => groupMemberIds.includes(id));
 
   if (Object.keys(errors).length > 0) return { ok: false, errors };
-  // 끼니는 요청 때 묻지 않는다. 일정을 짤 때 식당·카페를 자유롭게 담으므로 DB 에는 전체를 넣어 둔다.
-  const meals = MEALS.map((m) => m.value);
   const start_hour = hours.ok ? hours.start : null;
   const end_hour = hours.ok ? hours.end : null;
-  return { ok: true, value: { target_date, start_hour, end_hour, budget_band, purposes, meals, member_ids } };
+  return { ok: true, value: { target_date, start_hour, end_hour, budget_band, purposes, member_ids } };
 }
 
 export interface ConditionInput {
