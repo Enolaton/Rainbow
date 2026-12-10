@@ -40,6 +40,7 @@ export function CardDeck({ cards, initial }: { cards: DeckCardView[]; initial: R
   const lines = useRef(new Map<string, Promise<void>>()); // 카드별 저장 줄
   const versions = useRef(new Map<string, number>()); // 카드별 마지막 누른 번호
   const inflight = useRef(0);
+  const failed = useRef(false); // 저장하지 못한 반응이 있었는지(마감·닫힘 때문일 수 있어 화면을 새로 읽는다)
 
   const unreacted = cards.filter((c) => !reactions[c.id]);
   const holds = cards.filter((c) => reactions[c.id] === "hold");
@@ -78,13 +79,17 @@ export function CardDeck({ cards, initial }: { cards: DeckCardView[]; initial: R
         else delete next[card.id];
         show(next);
       }
+      failed.current = true;
       setError(message);
     };
 
     const job = (lines.current.get(card.id) ?? Promise.resolve()).then(save).finally(() => {
       inflight.current -= 1;
       // 저장이 모두 끝났고 모든 카드에 반응했으면 서버 화면을 새로 읽어 좋아요 수와 정하기 버튼을 보여 준다.
-      if (inflight.current === 0 && cards.every((c) => latest.current[c.id])) router.refresh();
+      if (inflight.current === 0 && (failed.current || cards.every((c) => latest.current[c.id]))) {
+        failed.current = false;
+        router.refresh();
+      }
     });
     lines.current.set(card.id, job);
   }

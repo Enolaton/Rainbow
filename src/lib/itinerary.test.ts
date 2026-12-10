@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptsKind, ADDABLE_KINDS, ITEM_KINDS, KIND_CATEGORY, KIND_LABELS, NEARBY_CATEGORIES, parseCategory, parseNearby, pickDeck, likesNeeded, reactErrorMessage, DECK_SIZE, REACTIONS, type Nearby } from "./itinerary.ts";
+import { acceptsKind, ADDABLE_KINDS, ITEM_KINDS, KIND_CATEGORY, KIND_LABELS, NEARBY_CATEGORIES, parseCategory, parseNearby, pickDeck, likesNeeded, reactErrorMessage, DECK_SIZE, REACTIONS, deadlineLimit, parseDeadlineHours, remainingLabel, groupScore, pickNextDeck, MAX_DEADLINE_HOURS, deadlinePassed, type Nearby } from "./itinerary.ts";
 
 test("주변 검색 응답: 이름·좌표가 맞는 것만, 도로명 주소를 먼저 쓴다", () => {
   const body = {
@@ -158,4 +158,136 @@ test("reactErrorMessage: 그 밖의 오류는 내부 내용을 숨긴다", () =>
   assert.doesNotMatch(m, /permission|item_reactions/);
   assert.match(m, /저장하지 못했어요/);
   assert.match(reactErrorMessage({}), /저장하지 못했어요/);
+});
+
+// ---- 4단계: 마감 ----
+// 기준 시각: 2026-12-10 12:00 서울(= 03:00 UTC)
+const NOW = new Date("2026-12-10T03:00:00Z");
+
+test("deadlineLimit: 먼 미래 일정은 24시간이 상한이다", () => {
+  assert.equal(deadlineLimit("2026-12-20", 18, NOW), MAX_DEADLINE_HOURS);
+});
+
+test("deadlineLimit: 시작 시각까지 남은 시간이 24시간보다 적으면 그 시간(내림)이 상한이다", () => {
+  assert.equal(deadlineLimit("2026-12-11", 6, NOW), 18); // 내일 06:00 까지 18시간
+  assert.equal(deadlineLimit("2026-12-11", 0, NOW), 12); // 내일 0시까지 12시간
+});
+
+test("deadlineLimit: 시작 시각이 없으면 그 날 0시까지로 계산한다", () => {
+  assert.equal(deadlineLimit("2026-12-11", null, NOW), 12);
+  assert.equal(deadlineLimit("2026-12-12", null, NOW), 24);
+});
+
+test("deadlineLimit: 시작까지 3시간 미만이면 마감을 두지 않는다", () => {
+  assert.equal(deadlineLimit("2026-12-11", 2, NOW), 14); // 14시간 남음
+  assert.equal(deadlineLimit("2026-12-10", 14, NOW), 0); // 오늘 14:00, 2시간 남음
+  assert.equal(deadlineLimit("2026-12-10", 15, NOW), MAX_DEADLINE_HOURS); // 오늘 15:00, 정확히 3시간 남음(상한 없음)
+});
+
+test("deadlineLimit: 오늘 일정은 시작 시각이 없으면 상한을 두지 않는다", () => {
+  assert.equal(deadlineLimit("2026-12-10", null, NOW), MAX_DEADLINE_HOURS);
+});
+
+test("deadlineLimit: 날짜 형식이 이상하면 마감을 두지 않는다", () => {
+  assert.equal(deadlineLimit("가나다", 9, NOW), 0);
+});
+
+test("parseDeadlineHours: 상한이 0 이면 마감 없음이다", () => {
+  assert.deepEqual(parseDeadlineHours("5", 0), { ok: true, hours: null });
+  assert.deepEqual(parseDeadlineHours(null, 0), { ok: true, hours: null });
+});
+
+test("parseDeadlineHours: 1~상한의 정수만 받는다", () => {
+  assert.deepEqual(parseDeadlineHours("1", 12), { ok: true, hours: 1 });
+  assert.deepEqual(parseDeadlineHours("12", 12), { ok: true, hours: 12 });
+  for (const bad of ["0", "13", "-1", "1.5", "", " ", "abc", "007x", null]) {
+    assert.equal(parseDeadlineHours(bad as string | null, 12).ok, false, String(bad));
+  }
+  assert.match((parseDeadlineHours("13", 12) as { error: string }).error, /1~12시간/);
+});
+
+test("remainingLabel: 시간·분 문구", () => {
+  assert.equal(remainingLabel(5 * 3_600_000 + 12 * 60_000), "5시간 12분");
+  assert.equal(remainingLabel(2 * 3_600_000), "2시간");
+  assert.equal(remainingLabel(40 * 60_000), "40분");
+  assert.equal(remainingLabel(30_000), "1분 미만");
+  assert.equal(remainingLabel(0), null);
+  assert.equal(remainingLabel(-5), null);
+});
+
+// ---- 4단계: 다시 선택과 학습 ----
+const mk = (name: string, group: string, i: number): Nearby => ({
+  name,
+  address: "서울",
+  lat: 37.5 + i * 0.001,
+  lng: 127.0,
+  url: null,
+  kind_label: group,
+  group,
+});
+
+test("groupScore: (좋아요 − 싫어요) / 반응 수, 반응이 없으면 0", () => {
+  assert.equal(groupScore(undefined), 0);
+  assert.equal(groupScore({ grp: "한식", likes: 0, dislikes: 0, holds: 0 }), 0);
+  assert.equal(groupScore({ grp: "한식", likes: 3, dislikes: 1, holds: 0 }), 0.5);
+  assert.equal(groupScore({ grp: "한식", likes: 0, dislikes: 2, holds: 2 }), -0.5);
+  assert.equal(groupScore({ grp: "한식", likes: 1, dislikes: 0, holds: 3 }), 0.25);
+});
+
+test("pickNextDeck: 이미 보여 준 카드는 빼고 반응이 좋은 분류를 앞에 둔다", () => {
+  const nearby = [
+    mk("가", "한식", 0),
+    mk("나", "일식", 1),
+    mk("다", "양식", 2),
+    mk("라", "한식", 3),
+    mk("마", "일식", 4),
+  ];
+  const shown = [{ name: "가", lat: 37.5, lng: 127.0 }];
+  const tallies = [
+    { grp: "한식", likes: 0, dislikes: 4, holds: 0 },
+    { grp: "일식", likes: 4, dislikes: 0, holds: 0 },
+    { grp: "양식", likes: 0, dislikes: 0, holds: 3 },
+  ];
+  const deck = pickNextDeck(nearby, "신촌역", shown, tallies, 10);
+  assert.deepEqual(deck.map((c) => c.name), ["나", "마", "다", "라"]);
+  assert.equal(deck[0].reason, "모임에서 일식 반응이 좋았어요");
+  assert.equal(deck[3].reason, "신촌역에서 가까운 순이에요"); // 싫어요가 많은 분류는 뒤로 밀리고 이유도 거리뿐이다
+});
+
+test("pickNextDeck: 아직 반응을 못 받은 분류는 탐색 보너스를 받는다", () => {
+  const nearby = [mk("가", "한식", 0), mk("나", "한식", 1), mk("다", "중식", 2)];
+  const tallies = [{ grp: "한식", likes: 0, dislikes: 0, holds: 2 }];
+  const deck = pickNextDeck(nearby, "신촌역", [], tallies, 10);
+  assert.equal(deck[0].name, "다");
+  assert.equal(deck[0].reason, "아직 못 본 종류예요");
+});
+
+test("pickNextDeck: 학습 정보가 없으면 가까운 순을 지킨다", () => {
+  const nearby = [mk("가", "", 0), mk("나", "", 1), mk("다", "", 2)];
+  const deck = pickNextDeck(nearby, "신촌역", [], [], 10);
+  assert.deepEqual(deck.map((c) => c.name), ["가", "나", "다"]);
+  assert.equal(deck[0].reason, "신촌역에서 가까운 순이에요");
+});
+
+test("pickNextDeck: 크기를 넘기지 않고, 보여 준 카드를 모두 빼면 비어 있다", () => {
+  const nearby = Array.from({ length: 30 }, (_, i) => mk(`가게${i}`, "한식", i));
+  assert.equal(pickNextDeck(nearby, "x", [], [], 10).length, 10);
+  const shown = nearby.map((n) => ({ name: n.name, lat: n.lat, lng: n.lng }));
+  assert.equal(pickNextDeck(nearby, "x", shown, [], 10).length, 0);
+});
+
+test("pickNextDeck: 이름이 같아도 좌표가 다르면 다른 가게다", () => {
+  const nearby = [mk("분점", "한식", 0), mk("분점", "한식", 5)];
+  const deck = pickNextDeck(nearby, "x", [{ name: "분점", lat: 37.5, lng: 127.0 }], [], 10);
+  assert.equal(deck.length, 1);
+  assert.equal(deck[0].lat, 37.505);
+});
+
+test("deadlinePassed: 마감이 없거나 읽을 수 없으면 지나지 않은 것이다", () => {
+  assert.equal(deadlinePassed(null, NOW), false);
+  assert.equal(deadlinePassed(undefined, NOW), false);
+  assert.equal(deadlinePassed("잘못된 값", NOW), false);
+  assert.equal(deadlinePassed("2026-12-10T03:00:01Z", NOW), false);
+  assert.equal(deadlinePassed("2026-12-10T03:00:00Z", NOW), true);
+  assert.equal(deadlinePassed("2026-12-09T00:00:00Z", NOW), true);
 });
