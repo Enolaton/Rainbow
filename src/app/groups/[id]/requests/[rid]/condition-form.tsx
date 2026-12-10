@@ -106,6 +106,11 @@ export function ConditionForm({
       >
         {pending ? "저장 중…" : saved ? "조건 수정하기" : "조건 입력 완료"}
       </button>
+      {pending && (
+        <p role="status" className="text-center text-xs text-zinc-500">
+          마지막 입력이면 추천을 계산해요. 10~20초 걸려요.
+        </p>
+      )}
     </form>
   );
 }

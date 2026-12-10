@@ -1,9 +1,10 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isUuid, parseConditionForm, parseRequestForm } from "@/lib/outings";
 import type { PublicMember } from "@/lib/groups";
-import { ADDABLE_KINDS, NEARBY_CATEGORIES, parseItems, type Nearby, type NearbyCategory } from "@/lib/itinerary";
+import { acceptsKind, KIND_CATEGORY, parseNewItem, type ItemKind, type Nearby } from "@/lib/itinerary";
 import { searchNearby, searchStations } from "@/lib/kakao-local";
 import type { Region } from "@/lib/regions";
 import { runRecommendation } from "@/lib/recommend-run";
@@ -166,62 +167,101 @@ export async function rateAction(recommendationId: string, rating: number, group
 
 export type NearbyState = { items: Nearby[]; error?: string };
 
-/** 고른 추천 장소 주변의 식당·카페. 장소 좌표는 서버가 DB 에서 읽고, 로그인한 그룹원만 쓸 수 있다. */
-export async function searchNearbyAction(requestId: string, placeId: number, category: string): Promise<NearbyState> {
-  if (!isUuid(requestId) || !Number.isInteger(placeId) || !NEARBY_CATEGORIES.includes(category as NearbyCategory)) {
-    return { items: [], error: "검색할 수 없어요." };
-  }
+/** 일정의 마지막 확정 항목 근처에서 담을 만한 곳을 찾는다. 기준 좌표는 서버가 DB 에서 읽고, 요청을 만든 사람만 쓸 수 있다. */
+export async function searchNearbyAction(requestId: string, kind: string): Promise<NearbyState> {
+  const category = KIND_CATEGORY[kind as ItemKind];
+  if (!isUuid(requestId) || !category) return { items: [], error: "검색할 수 없어요." };
   const supabase = await createClient();
   const { data: userData } = await supabase.auth.getUser();
   if (!userData.user) return { items: [], error: "로그인이 필요해요." };
-  const { data: request } = await supabase.from("outing_requests").select("id").eq("id", requestId).maybeSingle();
-  if (!request) return { items: [], error: "요청을 찾을 수 없어요." };
-  const { data: place } = await supabase.from("places").select("lat, lng").eq("id", placeId).maybeSingle();
-  if (!place || place.lat === null || place.lng === null) return { items: [], error: "장소를 찾을 수 없어요." };
+  const { data: request } = await supabase.from("outing_requests").select("id, created_by").eq("id", requestId).maybeSingle();
+  if (!request || request.created_by !== userData.user.id) return { items: [], error: "요청을 찾을 수 없어요." };
+  const { data: last } = await supabase
+    .from("outing_items")
+    .select("lat, lng")
+    .eq("request_id", requestId)
+    .eq("status", "confirmed")
+    .order("position", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (!last || last.lat === null || last.lng === null) return { items: [], error: "먼저 첫 장소를 확정해 주세요." };
 
-  const items = await searchNearby({ lat: place.lat, lng: place.lng }, category as NearbyCategory);
+  const items = await searchNearby({ lat: last.lat, lng: last.lng }, category, (n) => acceptsKind(kind as ItemKind, n.group));
   if (items === null) return { items: [], error: `검색하지 못했어요. ${GENERIC}` };
   return { items };
 }
 
-export interface ConfirmState {
+export interface ItemActionState {
   error?: string;
 }
 
-/** 코스를 확정한다. 요청을 만든 사람만 할 수 있다(DB 함수가 확인). */
-export async function confirmOutingAction(_prev: ConfirmState, form: FormData): Promise<ConfirmState> {
+function ids(form: FormData) {
   const groupId = typeof form.get("group_id") === "string" ? (form.get("group_id") as string) : "";
   const requestId = typeof form.get("request_id") === "string" ? (form.get("request_id") as string) : "";
-  if (!isUuid(groupId) || !isUuid(requestId)) return { error: "요청을 찾을 수 없어요." };
-  const here = `/groups/${groupId}/requests/${requestId}`;
+  return isUuid(groupId) && isUuid(requestId) ? { groupId, requestId, here: `/groups/${groupId}/requests/${requestId}` } : null;
+}
+
+/** DB 함수가 사용자용 문구로 던진 예외(P0001·P0002)는 그대로 보여 주고, 그 밖의 오류는 상세를 숨긴다. */
+function itemError(name: string, error: { code?: string; message: string }, here: string, fallback: string): ItemActionState {
+  if (error.code === "28000") redirect(`/login?next=${encodeURIComponent(here)}`);
+  if (error.code === "P0001" || error.code === "P0002") return { error: error.message };
+  console.error(`${name} failed:`, error.code);
+  return { error: `${fallback} ${GENERIC}` };
+}
+
+/** 추천 3곳 중 하나를 첫 장소로 확정한다(요청을 만든 사람만, DB 함수가 확인). 담은 항목이 없을 때만 바꿀 수 있다. */
+export async function confirmFirstPlaceAction(_prev: ItemActionState, form: FormData): Promise<ItemActionState> {
+  const where = ids(form);
+  if (!where) return { error: "요청을 찾을 수 없어요." };
+  const placeId = Number(form.get("place_id"));
+  if (!Number.isInteger(placeId) || placeId < 1) return { error: "첫 장소를 골라 주세요." };
 
   const supabase = await createClient();
   const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) redirect(`/login?next=${encodeURIComponent(here)}`);
+  if (!userData.user) redirect(`/login?next=${encodeURIComponent(where.here)}`);
 
-  const { data: places } = await supabase.from("places").select("id, area_nm, lat, lng");
-  const byId = new Map((places ?? []).map((p) => [p.id, p]));
-  const allowed = ADDABLE_KINDS;
-  const parsed = parseItems(
-    form.get("items"),
-    (id) => {
-      const p = byId.get(id);
-      return p && p.lat !== null && p.lng !== null ? { name: p.area_nm, lat: p.lat, lng: p.lng } : null;
-    },
-    allowed,
-  );
+  const { error } = await supabase.rpc("confirm_first_place", { p_request_id: where.requestId, p_place_id: placeId });
+  if (error) return itemError("confirm_first_place", error, where.here, "확정하지 못했어요.");
+  redirect(where.here);
+}
+
+/** 확정된 일정의 끝에 항목 하나를 덧붙인다(요청을 만든 사람만). 값은 검색 결과에서 고른 것이고 DB 함수가 한 번 더 확인한다. */
+export async function addItemAction(_prev: ItemActionState, form: FormData): Promise<ItemActionState> {
+  const where = ids(form);
+  if (!where) return { error: "요청을 찾을 수 없어요." };
+  const parsed = parseNewItem(form.get("item"));
   if (!parsed.ok) return { error: parsed.error };
 
-  // 주 장소의 place_id 는 DB 함수에 함께 넘긴다.
-  const raw = JSON.parse(form.get("items") as string) as { place_id?: number }[];
-  const items = parsed.value.map((it, i) => ({ ...it, place_id: i === 0 ? raw[0].place_id : null }));
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) redirect(`/login?next=${encodeURIComponent(where.here)}`);
 
-  const { error } = await supabase.rpc("confirm_outing", { p_request_id: requestId, p_items: items });
-  if (error) {
-    if (error.code === "28000") redirect(`/login?next=${encodeURIComponent(here)}`);
-    if (error.code === "P0001" || error.code === "P0002") return { error: error.message };
-    console.error("confirm_outing failed:", error.code);
-    return { error: `확정하지 못했어요. ${GENERIC}` };
-  }
-  redirect(here);
+  const it = parsed.value;
+  const { error } = await supabase.rpc("add_outing_item", {
+    p_request_id: where.requestId,
+    p_kind: it.kind,
+    p_name: it.name,
+    p_address: it.address,
+    p_lat: it.lat,
+    p_lng: it.lng,
+    p_url: it.url,
+  });
+  if (error) return itemError("add_outing_item", error, where.here, "담지 못했어요.");
+  revalidatePath(where.here); // 이동하지 않고 그 자리에서 새로 읽어 화면 위치를 유지한다
+  return {};
+}
+
+/** 마지막 항목을 뺀다(첫 장소는 뺄 수 없다). */
+export async function removeLastItemAction(_prev: ItemActionState, form: FormData): Promise<ItemActionState> {
+  const where = ids(form);
+  if (!where) return { error: "요청을 찾을 수 없어요." };
+
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) redirect(`/login?next=${encodeURIComponent(where.here)}`);
+
+  const { error } = await supabase.rpc("remove_outing_item", { p_request_id: where.requestId });
+  if (error) return itemError("remove_outing_item", error, where.here, "빼지 못했어요.");
+  revalidatePath(where.here);
+  return {};
 }

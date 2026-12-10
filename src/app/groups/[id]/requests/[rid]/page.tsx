@@ -3,14 +3,17 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import type { PublicMember } from "@/lib/groups";
 import { budgetLabel, isUuid, moodLabel, purposesLabel, todayKst } from "@/lib/outings";
-import { ADDABLE_KINDS, KIND_LABELS, type ItemKind } from "@/lib/itinerary";
+import { KIND_LABELS, MAX_ITEMS, type ItemKind } from "@/lib/itinerary";
+import { PendingButton } from "@/components/pending-button";
 import { RecommendationCards, type RecommendationResult } from "@/components/recommendation-cards";
 import { createClient } from "@/lib/supabase/server";
 import { windowLabel } from "@/lib/time-window";
 import { toleranceLabel } from "@/lib/travel";
+import { AddItemPanel } from "./add-item-panel";
 import { ConditionForm } from "./condition-form";
+import { FirstPlaceForm } from "./first-place-form";
+import { RemoveLastButton } from "./remove-last-button";
 import { RequestLive } from "./live";
-import { OutingBuilder } from "./outing-builder";
 import { ShareButton } from "./share-button";
 import { rateAction, retryRecommendation, voteAction } from "../actions";
 
@@ -74,7 +77,12 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   const [{ data: voteRows }, { data: itemRows }] = await Promise.all([
     rec ? supabase.from("votes").select("user_id, choice, rating").eq("recommendation_id", rec.id) : Promise.resolve({ data: [] }),
     request.status === "confirmed"
-      ? supabase.from("outing_items").select("position, kind, name, address, url").eq("request_id", rid).order("position")
+      ? supabase
+          .from("outing_items")
+          .select("position, kind, place_id, name, address, url")
+          .eq("request_id", rid)
+          .eq("status", "confirmed")
+          .order("position")
       : Promise.resolve({ data: [] }),
   ]);
   const counts = new Map<number, number>();
@@ -86,6 +94,8 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   const canRate = Boolean(rec) && iAmParticipant && request.status === "confirmed" && request.target_date <= todayKst();
   const canVote = Boolean(rec) && iAmParticipant && request.status === "recommended";
   const isCreator = request.created_by === myId;
+  const items = itemRows ?? [];
+  const candidates = (recResult?.places ?? []).map((p) => ({ place_id: p.place_id, name: p.name }));
   const leader = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? 1;
 
   const defaults = {
@@ -109,6 +119,58 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
         </p>
       </div>
 
+      {request.status === "confirmed" && items.length > 0 && (
+        <section className="w-full text-left">
+          <h2 className="mb-2 text-sm font-medium">확정된 코스</h2>
+          <ol className="flex flex-col gap-2">
+            {items.map((it) => (
+              <li key={it.position} className="rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700">
+                <span className="text-xs text-zinc-500">
+                  {it.position}. {KIND_LABELS[it.kind as ItemKind] ?? ""}
+                </span>
+                <p className="font-medium">{it.name}</p>
+                {it.address && <p className="text-xs text-zinc-500">{it.address}</p>}
+                {it.url && (
+                  <a href={it.url} target="_blank" rel="noopener noreferrer" className="text-xs underline">
+                    카카오맵에서 보기
+                  </a>
+                )}
+                {isCreator && it.position === items.length && items.length > 1 && (
+                  <RemoveLastButton groupId={id} requestId={rid} name={it.name ?? ""} />
+                )}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      {isCreator && request.status === "confirmed" && items.length > 0 && items.length < MAX_ITEMS && (
+        <section className="w-full text-left">
+          <h2 className="mb-2 text-sm font-medium">일정 추가하기</h2>
+          <AddItemPanel key={items.length} groupId={id} requestId={rid} lastName={items[items.length - 1].name ?? ""} />
+        </section>
+      )}
+
+      {request.status === "confirmed" ? (
+        <details className="w-full text-left">
+          <summary className="cursor-pointer text-sm font-medium">함께 가는 사람 ({rows.length}명)</summary>
+          <div className="mt-2">
+        <ul className="flex flex-col gap-2">
+          {rows.map((p) => (
+            <li key={p.user_id} className="flex items-center justify-between rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700">
+              <span>
+                {names.get(p.user_id) ?? "멤버"}
+                {p.user_id === myId ? " · 나" : ""}
+              </span>
+              <span className={p.submitted_at ? "text-sm text-green-700 dark:text-green-400" : "text-sm text-zinc-500"}>
+                {p.submitted_at ? "입력 완료" : "입력 전"}
+              </span>
+            </li>
+          ))}
+        </ul>
+          </div>
+        </details>
+      ) : (
       <section className="w-full text-left">
         <h2 className="mb-2 text-sm font-medium">함께 가는 사람</h2>
         <ul className="flex flex-col gap-2">
@@ -125,6 +187,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
           ))}
         </ul>
       </section>
+      )}
 
       {iAmParticipant && collecting && (
         <section className="w-full text-left">
@@ -150,7 +213,25 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
         </p>
       )}
 
-      {rec && (
+      {rec && (request.status === "confirmed" ? (
+        <details className="w-full text-left">
+          <summary className="cursor-pointer text-sm font-medium">추천 장소 다시 보기</summary>
+          <div className="mt-2">
+          <div className="mb-2 flex items-start justify-between gap-2">
+            <ShareButton recommendationId={rec.id} />
+          </div>
+          <RecommendationCards
+            headcount={rows.length}
+            result={rec.result as RecommendationResult}
+            votes={{
+              counts,
+              mine: myVote,
+              onVote: (choice) => (canVote ? voteAction.bind(null, rec.id, choice, id, rid) : undefined),
+            }}
+          />
+          </div>
+        </details>
+      ) : (
         <section className="w-full text-left">
           <div className="mb-2 flex items-start justify-between gap-2">
             <h2 className="text-sm font-medium">추천 장소</h2>
@@ -166,29 +247,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
             }}
           />
         </section>
-      )}
-
-      {request.status === "confirmed" && (itemRows ?? []).length > 0 && (
-        <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">확정된 코스</h2>
-          <ol className="flex flex-col gap-2">
-            {(itemRows ?? []).map((it) => (
-              <li key={it.position} className="rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700">
-                <span className="text-xs text-zinc-500">
-                  {it.position}. {KIND_LABELS[it.kind as ItemKind] ?? ""}
-                </span>
-                <p className="font-medium">{it.name}</p>
-                {it.address && <p className="text-xs text-zinc-500">{it.address}</p>}
-                {it.url && (
-                  <a href={it.url} target="_blank" rel="noopener noreferrer" className="text-xs underline">
-                    카카오맵에서 보기
-                  </a>
-                )}
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
+      ))}
 
       {rec && canRate && (
         <section className="w-full text-left">
@@ -196,13 +255,13 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
           <div className="flex items-center gap-2">
             {([[1, "좋았어요"], [-1, "별로예요"]] as const).map(([value, label]) => (
               <form key={value} action={rateAction.bind(null, rec.id, value, id, rid)}>
-                <button
-                  type="submit"
+                <PendingButton
+                  pendingText="저장하는 중…"
                   className={`rounded-md border px-3 py-1.5 text-sm ${myRating === value ? "border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-900" : "border-zinc-300 dark:border-zinc-700"}`}
                 >
                   {label}
                   {myRating === value ? " ✓" : ""}
-                </button>
+                </PendingButton>
               </form>
             ))}
           </div>
@@ -214,24 +273,41 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
         </section>
       )}
 
-      {isCreator && recResult && recResult.places.length > 0 && (request.status === "recommended" || request.status === "confirmed") && (
+      {isCreator && recResult && recResult.places.length > 0 && request.status === "recommended" && (
         <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">{request.status === "confirmed" ? "코스 다시 정하기" : "코스 확정하기"}</h2>
-          <OutingBuilder
+          <h2 className="mb-2 text-sm font-medium">첫 장소 확정하기</h2>
+          <FirstPlaceForm
             groupId={id}
             requestId={rid}
-            candidates={recResult.places.map((p) => ({ place_id: p.place_id, name: p.name }))}
-            defaultMainId={recResult.places[Math.min(leader, recResult.places.length) - 1].place_id}
-            meals={ADDABLE_KINDS.map((k) => ({ value: k, label: KIND_LABELS[k] }))}
+            candidates={candidates}
+            defaultPlaceId={candidates[Math.min(leader, candidates.length) - 1].place_id}
+            confirmedPlaceId={null}
+          />
+        </section>
+      )}
+
+      {isCreator && recResult && recResult.places.length > 0 && request.status === "confirmed" && items.length === 1 && (
+        <section className="w-full text-left">
+          <h2 className="mb-2 text-sm font-medium">첫 장소 바꾸기</h2>
+          <FirstPlaceForm
+            groupId={id}
+            requestId={rid}
+            candidates={candidates}
+            defaultPlaceId={candidates[0].place_id}
+            confirmedPlaceId={items[0].place_id}
           />
         </section>
       )}
 
       {iAmParticipant && allDone && (collecting || request.status === "recommended") && (
         <form action={retryRecommendation.bind(null, rid, id)} className="w-full">
-          <button type="submit" className="w-full rounded-lg border border-zinc-300 px-4 py-3 text-sm dark:border-zinc-700">
+          <PendingButton
+            pendingText="추천을 계산하는 중…"
+            hint="이동시간을 조회해서 10~20초 걸려요. 잠시만 기다려 주세요."
+            className="w-full rounded-lg border border-zinc-300 px-4 py-3 text-sm dark:border-zinc-700"
+          >
             {collecting ? "추천 받기" : "다시 추천받기"}
-          </button>
+          </PendingButton>
           {!collecting && <p className="mt-1 text-center text-xs text-zinc-500">지금까지 추천한 곳은 빼고 다시 골라요.</p>}
         </form>
       )}

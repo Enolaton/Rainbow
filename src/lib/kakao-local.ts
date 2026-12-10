@@ -35,27 +35,50 @@ export async function searchStations(query: string): Promise<Region[] | null> {
 
 const CATEGORY_URL = "https://dapi.kakao.com/v2/local/search/category.json";
 
-/** 한 지점 주변(반경 1km)의 식당(FD6)·카페(CE7)를 가까운 순으로 찾는다. 호출에 실패하면 null. */
-export async function searchNearby(center: { lat: number; lng: number }, category: NearbyCategory): Promise<Nearby[] | null> {
+/** 보여 줄 후보 수와, 걸러낸 뒤에도 모자랄 때 더 받아 올 최대 쪽 수(한 쪽 15곳, 카카오 한도 45곳) */
+const SHOW = 10;
+const MAX_PAGES = 3;
+
+/**
+ * 한 지점 주변(반경 1km)의 식당(FD6)·카페(CE7)를 가까운 순으로 찾는다. 호출에 실패하면 null.
+ * accept 로 종류에 맞는 것만 거르고(예: 식당에서 술집 제외), 걸러서 모자라면 다음 쪽을 더 받는다.
+ */
+export async function searchNearby(
+  center: { lat: number; lng: number },
+  category: NearbyCategory,
+  accept: (n: Nearby) => boolean = () => true,
+): Promise<Nearby[] | null> {
   const key = process.env.KAKAO_REST_API_KEY?.trim();
   if (!key) {
     console.error("KAKAO_REST_API_KEY 가 설정돼 있지 않아요.");
     return null;
   }
+  const found: Nearby[] = [];
+  const seen = new Set<string>();
   try {
-    const url = `${CATEGORY_URL}?category_group_code=${category}&x=${center.lng}&y=${center.lat}&radius=1000&sort=distance&size=15`;
-    const res = await fetch(url, {
-      headers: { Authorization: `KakaoAK ${key}` },
-      cache: "no-store",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      console.error(`kakao category failed: HTTP ${res.status}`);
-      return null;
+    for (let page = 1; page <= MAX_PAGES && found.length < SHOW; page++) {
+      const url = `${CATEGORY_URL}?category_group_code=${category}&x=${center.lng}&y=${center.lat}&radius=1000&sort=distance&size=15&page=${page}`;
+      const res = await fetch(url, {
+        headers: { Authorization: `KakaoAK ${key}` },
+        cache: "no-store",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        console.error(`kakao category failed: HTTP ${res.status}`);
+        return page === 1 ? null : found;
+      }
+      const body = await res.json();
+      for (const n of parseNearby(body)) {
+        const id = `${n.name}|${n.lat}|${n.lng}`;
+        if (seen.has(id) || !accept(n)) continue;
+        seen.add(id);
+        found.push(n);
+      }
+      if ((body as { meta?: { is_end?: boolean } } | null)?.meta?.is_end !== false) break;
     }
-    return parseNearby(await res.json());
+    return found.slice(0, SHOW);
   } catch (e) {
     console.error("kakao category failed:", e instanceof Error ? e.name : "error");
-    return null;
+    return found.length > 0 ? found.slice(0, SHOW) : null;
   }
 }
