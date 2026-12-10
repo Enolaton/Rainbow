@@ -19,6 +19,8 @@ export const KIND_LABELS: Record<ItemKind, string> = {
 };
 /** 지금 화면에서 직접 담을 수 있는 종류(카카오 음식점·카페 검색). 나머지 종류는 카드 추천 단계에서 연다. */
 export const ADDABLE_KINDS: readonly ItemKind[] = ["restaurant", "cafe", "drink"];
+/** 담을 수 있는 종류별로 찾는 카카오 분류. 식당과 술은 둘 다 음식점(FD6)에서 찾는다. */
+export const KIND_CATEGORY: Partial<Record<ItemKind, NearbyCategory>> = { restaurant: "FD6", cafe: "CE7", drink: "FD6" };
 export const MAX_ITEMS = 12;
 
 /** 카카오 장소 분류 코드: 음식점, 카페 */
@@ -65,7 +67,8 @@ export function parseNearby(body: unknown, limit = 10): Nearby[] {
   return out.slice(0, limit);
 }
 
-export interface ItemInput {
+/** 일정에 새로 담을 항목(검색 결과에서 고른 값). 첫 장소(place)는 따로 확정하므로 여기에 오지 않는다. */
+export interface NewItem {
   kind: ItemKind;
   name: string;
   address: string | null;
@@ -74,47 +77,29 @@ export interface ItemInput {
   url: string | null;
 }
 
-export type ItemsParse = { ok: true; value: ItemInput[] } | { ok: false; error: string };
+export type NewItemParse = { ok: true; value: NewItem } | { ok: false; error: string };
 
 /**
- * 화면이 보낸 일정(JSON)을 검증한다. 추천 장소(place)는 맨 앞 한 곳이고, 이름·좌표는 서버가 장소 목록에서 채우므로 mainFrom 으로 받는다.
- * 나머지는 검색 결과에서 고른 값이라 형식과 범위만 확인한다(DB 함수가 한 번 더 확인).
+ * 화면이 보낸 새 항목(JSON)을 검증한다. 검색 결과에서 고른 값이라 형식과 범위만 확인한다(DB 함수가 한 번 더 확인).
+ * 종류는 지금 담을 수 있는 것(allowedKinds)만 받는다.
  */
-export function parseItems(
-  raw: unknown,
-  mainFrom: (placeId: number) => { name: string; lat: number; lng: number } | null,
-  allowedKinds: readonly ItemKind[],
-): ItemsParse {
-  if (typeof raw !== "string") return { ok: false, error: "코스를 골라 주세요." };
-  let arr: unknown;
+export function parseNewItem(raw: unknown, allowedKinds: readonly ItemKind[] = ADDABLE_KINDS): NewItemParse {
+  if (typeof raw !== "string") return { ok: false, error: "담을 곳을 골라 주세요." };
+  let it: unknown;
   try {
-    arr = JSON.parse(raw);
+    it = JSON.parse(raw);
   } catch {
-    return { ok: false, error: "코스를 읽지 못했어요." };
+    return { ok: false, error: "담을 곳을 읽지 못했어요." };
   }
-  if (!Array.isArray(arr) || arr.length < 1 || arr.length > MAX_ITEMS) {
-    return { ok: false, error: `코스는 1~${MAX_ITEMS}곳으로 골라 주세요.` };
-  }
-  const out: ItemInput[] = [];
-  for (const [i, it] of (arr as Record<string, unknown>[]).entries()) {
-    if (!it || typeof it !== "object") return { ok: false, error: "코스를 읽지 못했어요." };
-    const kind = it.kind as ItemKind;
-    if (!ITEM_KINDS.includes(kind)) return { ok: false, error: "코스 종류가 올바르지 않아요." };
-    if ((kind === "place") !== (i === 0)) return { ok: false, error: "첫 곳은 추천 장소여야 하고, 나머지는 식당·카페예요." };
-    if (kind === "place") {
-      const m = typeof it.place_id === "number" ? mainFrom(it.place_id) : null;
-      if (!m) return { ok: false, error: "추천 장소를 찾을 수 없어요." };
-      out.push({ kind, name: m.name, address: null, lat: m.lat, lng: m.lng, url: null });
-      continue;
-    }
-    if (!allowedKinds.includes(kind)) return { ok: false, error: "고를 수 없는 종류예요." };
-    const name = typeof it.name === "string" ? it.name.trim() : "";
-    const lat = Number(it.lat);
-    const lng = Number(it.lng);
-    if (name.length < 1 || name.length > 60 || !inKorea(lat, lng)) return { ok: false, error: "장소 정보가 올바르지 않아요." };
-    const address = typeof it.address === "string" && it.address.trim() ? it.address.trim().slice(0, 100) : null;
-    const url = typeof it.url === "string" && KAKAO_PLACE_URL.test(it.url) ? it.url : null;
-    out.push({ kind, name, address, lat, lng, url });
-  }
-  return { ok: true, value: out };
+  if (!it || typeof it !== "object" || Array.isArray(it)) return { ok: false, error: "담을 곳을 읽지 못했어요." };
+  const o = it as Record<string, unknown>;
+  const kind = o.kind as ItemKind;
+  if (!allowedKinds.includes(kind)) return { ok: false, error: "고를 수 없는 종류예요." };
+  const name = typeof o.name === "string" ? o.name.trim() : "";
+  const lat = Number(o.lat);
+  const lng = Number(o.lng);
+  if (name.length < 1 || name.length > 60 || !inKorea(lat, lng)) return { ok: false, error: "장소 정보가 올바르지 않아요." };
+  const address = typeof o.address === "string" && o.address.trim() ? o.address.trim().slice(0, 100) : null;
+  const url = typeof o.url === "string" && KAKAO_PLACE_URL.test(o.url) ? o.url : null;
+  return { ok: true, value: { kind, name, address, lat, lng, url } };
 }

@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ADDABLE_KINDS, ITEM_KINDS, KIND_LABELS, parseItems, parseNearby, type ItemKind } from "./itinerary.ts";
-
-const main = (id: number) => (id === 5 ? { name: "성수", lat: 37.544, lng: 127.056 } : null);
-const kinds: ItemKind[] = ["restaurant", "cafe"];
+import { ADDABLE_KINDS, ITEM_KINDS, KIND_CATEGORY, KIND_LABELS, NEARBY_CATEGORIES, parseNearby, parseNewItem } from "./itinerary.ts";
 
 test("주변 검색 응답: 이름·좌표가 맞는 것만, 도로명 주소를 먼저 쓴다", () => {
   const body = {
@@ -39,43 +36,38 @@ test("주변 검색 응답: 이름·좌표가 맞는 것만, 도로명 주소를
   assert.deepEqual(parseNearby(null), []);
 });
 
-const item = (over: object = {}) => ({ kind: "restaurant", name: "식당", lat: 37.5, lng: 127.0, ...over });
+const item = (over: object = {}) => JSON.stringify({ kind: "restaurant", name: "식당", lat: 37.5, lng: 127.0, ...over });
 
-test("일정 검증: 주 장소는 서버 목록의 이름·좌표로 채운다", () => {
-  const r = parseItems(JSON.stringify([{ kind: "place", place_id: 5, name: "조작" }, item()]), main, kinds);
+test("새 항목 검증: 검색 결과에서 고른 값을 다듬어 받는다", () => {
+  const r = parseNewItem(item({ name: " 식당 ", address: " 서울 용산구 1 ", url: "https://place.map.kakao.com/9" }));
   assert.ok(r.ok);
-  if (r.ok) {
-    assert.equal(r.value[0].name, "성수");
-    assert.equal(r.value[1].name, "식당");
-  }
+  if (r.ok) assert.deepEqual(r.value, { kind: "restaurant", name: "식당", address: "서울 용산구 1", lat: 37.5, lng: 127, url: "https://place.map.kakao.com/9" });
 });
 
-test("일정 검증: 잘못된 입력을 거른다", () => {
-  const bad = (raw: unknown) => assert.equal(parseItems(raw, main, kinds).ok, false);
+test("새 항목 검증: 잘못된 입력을 거른다", () => {
+  const bad = (raw: unknown) => assert.equal(parseNewItem(raw).ok, false);
   bad(undefined);
   bad("not json");
   bad("[]");
-  bad(JSON.stringify([item()])); // 첫 일정이 main 이 아님
-  bad(JSON.stringify([{ kind: "place", place_id: 99 }])); // 없는 장소
-  bad(JSON.stringify([{ kind: "place", place_id: 5 }, { kind: "place", place_id: 5 }])); // main 두 번
-  bad(JSON.stringify([{ kind: "place", place_id: 5 }, item({ kind: "drink" })])); // 허용 목록에 없는 종류
-  bad(JSON.stringify([{ kind: "place", place_id: 5 }, item({ lat: 10 })])); // 한국 밖
-  bad(JSON.stringify([{ kind: "place", place_id: 5 }, item({ name: "" })]));
-  bad(JSON.stringify([{ kind: "place", place_id: 5 }, ...Array.from({ length: 12 }, () => item())])); // 13곳
+  bad("null");
+  bad(item({ kind: "place" })); // 첫 장소는 따로 확정한다
+  bad(item({ kind: "lunch" })); // 옛 종류
+  bad(item({ kind: "park" })); // 아직 담을 수 없는 종류(카드 단계에서 연다)
+  bad(item({ lat: 10 })); // 한국 밖
+  bad(item({ name: "" }));
+  bad(item({ name: "가".repeat(61) }));
 });
 
-test("일정 검증: 카카오 주소가 아닌 링크는 버린다", () => {
-  const r = parseItems(JSON.stringify([{ kind: "place", place_id: 5 }, item({ url: "https://evil.example/" })]), main, kinds);
+test("새 항목 검증: 카카오 주소가 아닌 링크는 버린다", () => {
+  const r = parseNewItem(item({ url: "https://evil.example/" }));
   assert.ok(r.ok);
-  if (r.ok) assert.equal(r.value[1].url, null);
+  if (r.ok) assert.equal(r.value.url, null);
 });
 
-test("항목 종류: 옛 값(main·lunch·dinner)은 거부하고 라벨이 모든 종류에 있다", () => {
-
-  assert.ok(!parseItems(JSON.stringify([{ kind: "main", place_id: 5 }]), main, kinds).ok);
-  assert.ok(!parseItems(JSON.stringify([{ kind: "place", place_id: 5 }, item({ kind: "lunch" })]), main, kinds).ok);
+test("항목 종류: 라벨이 모든 종류에 있고, 담을 수 있는 종류는 모두 검색 분류가 있다", () => {
   for (const k of ITEM_KINDS) assert.ok(KIND_LABELS[k], k);
   assert.ok(ADDABLE_KINDS.every((k) => ITEM_KINDS.includes(k) && k !== "place"));
+  for (const k of ADDABLE_KINDS) assert.ok(KIND_CATEGORY[k] && NEARBY_CATEGORIES.includes(KIND_CATEGORY[k]!), k);
 });
 
 test("항목 종류는 DB 마이그레이션의 kind 제약과 같다", async () => {
@@ -85,4 +77,14 @@ test("항목 종류는 DB 마이그레이션의 kind 제약과 같다", async ()
   assert.ok(m);
   const dbKinds = [...m[1].matchAll(/'([a-z]+)'/g)].map((x) => x[1]).sort();
   assert.deepEqual(dbKinds, [...ITEM_KINDS].sort());
+});
+
+test("담을 수 있는 종류는 add_outing_item 이 받는 종류의 부분집합이다", async () => {
+  const { readFileSync } = await import("node:fs");
+  const sql = readFileSync(new URL("../../supabase/migrations/20261210000100_outing_items_flow.sql", import.meta.url), "utf8");
+  const m = sql.match(/p_kind not in \(([^)]*)\)/);
+  assert.ok(m);
+  const dbKinds = [...m[1].matchAll(/'([a-z]+)'/g)].map((x) => x[1]);
+  for (const k of ADDABLE_KINDS) assert.ok(dbKinds.includes(k), k);
+  assert.ok(!dbKinds.includes("place"));
 });

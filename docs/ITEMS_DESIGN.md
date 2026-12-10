@@ -72,7 +72,7 @@
 
 - `outing_items`: `kind`를 `place`/`restaurant`/`cafe`/`park`/`shopping`/`culture`/`drink`/`activity`로(기존 main·lunch·dinner·cafe·drink 이전), `status`(`collecting`·`reacting`·`confirmed`), 확정 전에는 이름·좌표가 비어 있을 수 있게 한다.
 - 카드 묶음 `item_cards(item_id, position, name, category, lat, lng, distance_m, source, source_id, reason)`와 반응 `item_reactions(card_id, user_id, reaction)`(`like`/`dislike`/`hold`, 카드×사람당 1행). 반응은 본인 것만 쓰고 모임원은 집계만 본다(투표 `votes`의 RLS와 같은 원칙).
-- 기존 `recommendations`·`votes`는 첫 항목(장소)에 그대로 쓴다. 항목마다 1회로 바뀌는 `item_id` 연결은 구현 1단계에서 정한다.
+- 기존 `recommendations`·`votes`는 첫 항목(장소)에 그대로 쓴다. 항목마다 1회로 바뀌는 `item_id` 연결은 구현 3단계(카드·반응 표)에서 정한다.
 - 함수: `add_outing_item(request_id, kind)`(만든 사람만, 직전 항목이 확정된 경우만), `react_card(card_id, reaction)`, `confirm_outing_item(item_id, card_id)`. 카드 후보 생성은 서버(카카오 검색 키 보유)에서 한다.
 - 기존 데이터 이전: 확정된 일정은 항목 `confirmed`로, 첫 추천은 position 1 항목에 연결. 운영 데이터가 거의 없어(테스트 위주) 비용은 작다.
 - 혼잡도 구간은 항목에 따로 두지 않고 **일정의 시각 구간 전체**를 쓴다(항목별 시간 배정은 하지 않는 결정). 카카오 후보에는 혼잡도 자료가 없어 쓰지 않는다.
@@ -80,7 +80,7 @@
 ### 단계로 나누기
 
 1. 표 구조 변경 + 기존 흐름이 그대로 도는 호환 이전. **구현됨**(`20261209000200_outing_item_kinds.sql`, 2026-12-10 운영 적용·확인 완료: 조건 입력→추천→투표→식당·카페 담기→코스 확정이 새 종류로 동작): `kind` 8종으로 확장(main→place, lunch·dinner→restaurant), `status` 추가, 확정 전 항목은 이름·좌표가 비어도 되게 완화, `confirm_outing` 새 종류로 교체. 첫 항목(장소)의 추천·투표는 `recommendations`/`votes`를 그대로 쓰기로 했다(카드 표·`item_id` 연결은 3단계). `outing_requests.meals`는 2단계에서 정리한다.
-2. 항목 구조와 "일정 추가하기"(장소 항목을 항목으로).
+2. 항목 구조와 "일정 추가하기"(장소 항목을 항목으로). **구현됨**(`20261210000100_outing_items_flow.sql`, 확장만이라 옛 앱도 동작): 추천 3곳 투표 뒤 만든 사람이 `confirm_first_place`로 첫 장소를 확정하고(담은 항목이 없을 때만 바꿀 수 있다), `add_outing_item`으로 직전 항목 근처의 식당·카페·술을 하나씩 덧붙이며(12곳까지), `remove_outing_item`으로 마지막 항목을 뺀다. 화면은 항목을 `confirmed`만 읽는다. 후보를 직접 고르는 방식은 3단계의 카드 반응이 대신한다. **정리(4단계 뒤 마이그레이션)**: 옛 `confirm_outing`, `outing_requests.meals`와 `create_outing_request`의 `p_meals`, 앱의 `MEALS`를 함께 지운다(앞서 지우면 옛 앱이 깨진다).
 3. 카드 추천·반응·다수결(식당·카페 먼저, 이후 공원·쇼핑·문화·술·체험).
 각 단계는 마이그레이션을 앱과 함께 배포한다(호환되지 않는 변경이 있어서).
 

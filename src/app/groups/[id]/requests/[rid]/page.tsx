@@ -3,14 +3,16 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import type { PublicMember } from "@/lib/groups";
 import { budgetLabel, isUuid, moodLabel, purposesLabel, todayKst } from "@/lib/outings";
-import { ADDABLE_KINDS, KIND_LABELS, type ItemKind } from "@/lib/itinerary";
+import { KIND_LABELS, MAX_ITEMS, type ItemKind } from "@/lib/itinerary";
 import { RecommendationCards, type RecommendationResult } from "@/components/recommendation-cards";
 import { createClient } from "@/lib/supabase/server";
 import { windowLabel } from "@/lib/time-window";
 import { toleranceLabel } from "@/lib/travel";
+import { AddItemPanel } from "./add-item-panel";
 import { ConditionForm } from "./condition-form";
+import { FirstPlaceForm } from "./first-place-form";
+import { RemoveLastButton } from "./remove-last-button";
 import { RequestLive } from "./live";
-import { OutingBuilder } from "./outing-builder";
 import { ShareButton } from "./share-button";
 import { rateAction, retryRecommendation, voteAction } from "../actions";
 
@@ -74,7 +76,12 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   const [{ data: voteRows }, { data: itemRows }] = await Promise.all([
     rec ? supabase.from("votes").select("user_id, choice, rating").eq("recommendation_id", rec.id) : Promise.resolve({ data: [] }),
     request.status === "confirmed"
-      ? supabase.from("outing_items").select("position, kind, name, address, url").eq("request_id", rid).order("position")
+      ? supabase
+          .from("outing_items")
+          .select("position, kind, place_id, name, address, url")
+          .eq("request_id", rid)
+          .eq("status", "confirmed")
+          .order("position")
       : Promise.resolve({ data: [] }),
   ]);
   const counts = new Map<number, number>();
@@ -86,6 +93,8 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   const canRate = Boolean(rec) && iAmParticipant && request.status === "confirmed" && request.target_date <= todayKst();
   const canVote = Boolean(rec) && iAmParticipant && request.status === "recommended";
   const isCreator = request.created_by === myId;
+  const items = itemRows ?? [];
+  const candidates = (recResult?.places ?? []).map((p) => ({ place_id: p.place_id, name: p.name }));
   const leader = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? 1;
 
   const defaults = {
@@ -168,11 +177,11 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
         </section>
       )}
 
-      {request.status === "confirmed" && (itemRows ?? []).length > 0 && (
+      {request.status === "confirmed" && items.length > 0 && (
         <section className="w-full text-left">
           <h2 className="mb-2 text-sm font-medium">확정된 코스</h2>
           <ol className="flex flex-col gap-2">
-            {(itemRows ?? []).map((it) => (
+            {items.map((it) => (
               <li key={it.position} className="rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700">
                 <span className="text-xs text-zinc-500">
                   {it.position}. {KIND_LABELS[it.kind as ItemKind] ?? ""}
@@ -183,6 +192,9 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
                   <a href={it.url} target="_blank" rel="noopener noreferrer" className="text-xs underline">
                     카카오맵에서 보기
                   </a>
+                )}
+                {isCreator && it.position === items.length && items.length > 1 && (
+                  <RemoveLastButton groupId={id} requestId={rid} name={it.name ?? ""} />
                 )}
               </li>
             ))}
@@ -214,15 +226,35 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
         </section>
       )}
 
-      {isCreator && recResult && recResult.places.length > 0 && (request.status === "recommended" || request.status === "confirmed") && (
+      {isCreator && recResult && recResult.places.length > 0 && request.status === "recommended" && (
         <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">{request.status === "confirmed" ? "코스 다시 정하기" : "코스 확정하기"}</h2>
-          <OutingBuilder
+          <h2 className="mb-2 text-sm font-medium">첫 장소 확정하기</h2>
+          <FirstPlaceForm
             groupId={id}
             requestId={rid}
-            candidates={recResult.places.map((p) => ({ place_id: p.place_id, name: p.name }))}
-            defaultMainId={recResult.places[Math.min(leader, recResult.places.length) - 1].place_id}
-            meals={ADDABLE_KINDS.map((k) => ({ value: k, label: KIND_LABELS[k] }))}
+            candidates={candidates}
+            defaultPlaceId={candidates[Math.min(leader, candidates.length) - 1].place_id}
+            confirmedPlaceId={null}
+          />
+        </section>
+      )}
+
+      {isCreator && request.status === "confirmed" && items.length > 0 && items.length < MAX_ITEMS && (
+        <section className="w-full text-left">
+          <h2 className="mb-2 text-sm font-medium">일정 추가하기</h2>
+          <AddItemPanel groupId={id} requestId={rid} lastName={items[items.length - 1].name ?? ""} />
+        </section>
+      )}
+
+      {isCreator && recResult && recResult.places.length > 0 && request.status === "confirmed" && items.length === 1 && (
+        <section className="w-full text-left">
+          <h2 className="mb-2 text-sm font-medium">첫 장소 바꾸기</h2>
+          <FirstPlaceForm
+            groupId={id}
+            requestId={rid}
+            candidates={candidates}
+            defaultPlaceId={candidates[0].place_id}
+            confirmedPlaceId={items[0].place_id}
           />
         </section>
       )}
