@@ -79,7 +79,7 @@
 
 ### 단계로 나누기
 
-1. 표 구조 변경 + 기존 흐름이 그대로 도는 호환 이전. **구현됨**(`20261209000200_outing_item_kinds.sql`, 운영 미적용): `kind` 8종으로 확장(main→place, lunch·dinner→restaurant), `status` 추가, 확정 전 항목은 이름·좌표가 비어도 되게 완화, `confirm_outing` 새 종류로 교체. 첫 항목(장소)의 추천·투표는 `recommendations`/`votes`를 그대로 쓰기로 했다(카드 표·`item_id` 연결은 3단계). `outing_requests.meals`는 2단계에서 정리한다.
+1. 표 구조 변경 + 기존 흐름이 그대로 도는 호환 이전. **구현됨**(`20261209000200_outing_item_kinds.sql`, 2026-12-10 운영 적용·확인 완료: 조건 입력→추천→투표→식당·카페 담기→코스 확정이 새 종류로 동작): `kind` 8종으로 확장(main→place, lunch·dinner→restaurant), `status` 추가, 확정 전 항목은 이름·좌표가 비어도 되게 완화, `confirm_outing` 새 종류로 교체. 첫 항목(장소)의 추천·투표는 `recommendations`/`votes`를 그대로 쓰기로 했다(카드 표·`item_id` 연결은 3단계). `outing_requests.meals`는 2단계에서 정리한다.
 2. 항목 구조와 "일정 추가하기"(장소 항목을 항목으로).
 3. 카드 추천·반응·다수결(식당·카페 먼저, 이후 공원·쇼핑·문화·술·체험).
 각 단계는 마이그레이션을 앱과 함께 배포한다(호환되지 않는 변경이 있어서).
