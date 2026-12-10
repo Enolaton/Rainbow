@@ -1,7 +1,6 @@
 // 일정 만들기: 주변 식당·카페 검색 결과 해석과 확정할 일정의 검증. 순수 함수라 테스트할 수 있다.
 // 카카오 호출은 kakao-local.ts.
 
-import { inKorea } from "./outings.ts";
 import { roundPoint } from "./regions.ts";
 
 /** 일정 항목 종류. 첫 항목은 place(추천 장소), 나머지는 가게·시설 종류다(docs/ITEMS_DESIGN.md §2). DB 의 outing_items.kind 와 같아야 한다. */
@@ -19,6 +18,8 @@ export const KIND_LABELS: Record<ItemKind, string> = {
 };
 /** 지금 화면에서 직접 담을 수 있는 종류(카카오 음식점·카페 검색). 나머지 종류는 카드 추천 단계에서 연다. */
 export const ADDABLE_KINDS: readonly ItemKind[] = ["restaurant", "cafe", "drink"];
+/** 담을 수 있는 종류별로 찾는 카카오 분류. 식당과 술은 둘 다 음식점(FD6)에서 찾는다. */
+export const KIND_CATEGORY: Partial<Record<ItemKind, NearbyCategory>> = { restaurant: "FD6", cafe: "CE7", drink: "FD6" };
 export const MAX_ITEMS = 12;
 
 /** 카카오 장소 분류 코드: 음식점, 카페 */
@@ -31,16 +32,38 @@ export interface Nearby {
   lat: number;
   lng: number;
   url: string | null;
-  /** 카카오 분류 중 마지막 단계. 예: "한식", "카페" */
+  /** 화면에 보여 줄 분류. 예: "한식 · 곰탕", "일식 · 참치회", "분식" */
   kind_label: string;
-  /** 기준 장소에서의 거리(m) */
-  distance: number | null;
+  /** 카카오 분류의 2단계(큰 분류). 예: "한식", "술집", "카페". 없으면 빈 문자열 */
+  group: string;
 }
 
 const KAKAO_PLACE_URL = /^https:\/\/place\.map\.kakao\.com\//;
 
-/** 카카오 키워드/카테고리 검색 응답을 후보로 바꾼다. 좌표가 이상하거나 이름이 없으면 건너뛴다. */
-export function parseNearby(body: unknown, limit = 10): Nearby[] {
+/** 3단계 분류가 음식 종류를 나눠 주는 큰 분류. 나머지(분식·치킨·패스트푸드 등)의 3단계는 가게 이름(브랜드)이 들어와 보여 주지 않는다. */
+const DETAIL_GROUPS = ["한식", "일식", "양식", "중식"];
+
+/** 카카오 분류 문자열("음식점 > 한식 > 곰탕")을 큰 분류와 화면용 문구로 나눈다. */
+export function parseCategory(categoryName: unknown): { group: string; label: string } {
+  const parts = typeof categoryName === "string" ? categoryName.split(">").map((p) => p.trim()).filter(Boolean) : [];
+  const group = parts[1] ?? "";
+  const detail = parts[2] ?? "";
+  const label = group && detail && DETAIL_GROUPS.includes(group) ? `${group} · ${detail}` : group;
+  return { group, label };
+}
+
+/** 식당 항목에서 빼는 큰 분류: 술집은 "술"로, 간식은 "카페"로 가고 나머지는 식사가 아니다(docs/ITEMS_DESIGN.md §4). */
+const NOT_RESTAURANT = ["술집", "간식", "카페", "구내식당", "식품판매", "기사식당"];
+
+/** 종류에 맞는 후보인지: 식당은 식사가 아닌 분류를 빼고, 술은 술집만, 카페는 카페·간식(베이커리·디저트)만 받는다. */
+export function acceptsKind(kind: ItemKind, group: string): boolean {
+  if (kind === "restaurant") return group !== "" && !NOT_RESTAURANT.includes(group);
+  if (kind === "drink") return group === "술집";
+  return group === "카페" || group === "간식";
+}
+
+/** 카카오 키워드/카테고리 검색 응답을 후보로 바꾼다. 좌표가 이상하거나 이름이 없으면 건너뛴다. 카카오가 가까운 순으로 주므로 순서는 그대로 둔다. */
+export function parseNearby(body: unknown, limit = 15): Nearby[] {
   const docs = (body as { documents?: unknown } | null)?.documents;
   if (!Array.isArray(docs)) return [];
   const out: Nearby[] = [];
@@ -50,71 +73,202 @@ export function parseNearby(body: unknown, limit = 10): Nearby[] {
     if (!name || !p) continue;
     const road = typeof d.road_address_name === "string" ? d.road_address_name : "";
     const addr = typeof d.address_name === "string" ? d.address_name : "";
-    const url = typeof d.place_url === "string" && KAKAO_PLACE_URL.test(d.place_url) ? d.place_url : null;
-    const cat = typeof d.category_name === "string" ? d.category_name.split(">").pop()!.trim() : "";
-    const dist = Number(d.distance);
-    out.push({
-      name,
-      address: (road || addr).slice(0, 100),
-      ...p,
-      url,
-      kind_label: cat,
-      distance: Number.isFinite(dist) && d.distance !== "" ? dist : null,
-    });
+    // 카카오 검색 응답은 http:// 로 주므로 https 로 바꿔 받는다(링크는 https 만 허용한다).
+    const raw = typeof d.place_url === "string" ? d.place_url.replace(/^http:\/\//, "https://") : "";
+    const url = KAKAO_PLACE_URL.test(raw) ? raw : null;
+    const { group, label } = parseCategory(d.category_name);
+    out.push({ name, address: (road || addr).slice(0, 100), ...p, url, kind_label: label, group });
   }
   return out.slice(0, limit);
 }
 
-export interface ItemInput {
-  kind: ItemKind;
+/** 한 번에 보여 주는 카드 수(docs/ITEMS_DESIGN.md §7: 10장 묶음). */
+export const DECK_SIZE = 10;
+/** 처음에 서로 다른 분류로 보여 주는 카드 수(취향 탐색). */
+export const EXPLORE_COUNT = 3;
+/** 카드에 대한 반응. 좋아요만 표다. */
+export const REACTIONS = ["like", "dislike", "hold"] as const;
+export type Reaction = (typeof REACTIONS)[number];
+
+/** 카드 묶음에 넣는 카드(DB 의 item_cards 와 같은 모양). */
+export interface DeckCard {
   name: string;
   address: string | null;
   lat: number;
   lng: number;
   url: string | null;
+  label: string | null;
+  grp: string | null;
+  reason: string;
 }
 
-export type ItemsParse = { ok: true; value: ItemInput[] } | { ok: false; error: string };
+/**
+ * 가까운 순 후보에서 카드 묶음을 만든다. 처음 EXPLORE_COUNT 장은 서로 다른 큰 분류로 골라 취향을 탐색하고,
+ * 나머지는 가까운 순으로 채운다. 카드마다 보여 주는 이유 한 줄을 붙인다. 거리는 보여 주지 않는다(결정 2026-12-10).
+ */
+export function pickDeck(nearby: Nearby[], baseName: string, size = DECK_SIZE): DeckCard[] {
+  const card = (n: Nearby, reason: string): DeckCard => ({
+    name: n.name,
+    address: n.address || null,
+    lat: n.lat,
+    lng: n.lng,
+    url: n.url,
+    label: n.kind_label || null,
+    grp: n.group || null,
+    reason,
+  });
+  const explore: Nearby[] = [];
+  const seenGroups = new Set<string>();
+  for (const n of nearby) {
+    if (explore.length >= EXPLORE_COUNT) break;
+    if (!n.group || seenGroups.has(n.group)) continue;
+    seenGroups.add(n.group);
+    explore.push(n);
+  }
+  const used = new Set(explore);
+  const near = nearby.filter((n) => !used.has(n));
+  return [
+    ...explore.map((n) => card(n, "여러 종류를 보여 드리려고 골랐어요")),
+    ...near.map((n) => card(n, `${baseName}에서 가까운 순이에요`)),
+  ].slice(0, size);
+}
+
+/** 최소 기준: 좋아요가 투표자의 절반 이상이어야 기준을 넘긴다(1명 1표, 4명 2표, 8명 4표). */
+export const likesNeeded = (voters: number) => Math.ceil(voters / 2);
 
 /**
- * 화면이 보낸 일정(JSON)을 검증한다. 추천 장소(place)는 맨 앞 한 곳이고, 이름·좌표는 서버가 장소 목록에서 채우므로 mainFrom 으로 받는다.
- * 나머지는 검색 결과에서 고른 값이라 형식과 범위만 확인한다(DB 함수가 한 번 더 확인).
+ * react_card 의 오류를 화면용 문구로 바꾼다. P0001·P0002 는 DB 가 사용자용 문구로 던진 것이라 그대로 보여 주고,
+ * 그 밖의 오류는 내부 내용을 숨긴다. 28000 은 로그인이 풀린 경우다.
  */
-export function parseItems(
-  raw: unknown,
-  mainFrom: (placeId: number) => { name: string; lat: number; lng: number } | null,
-  allowedKinds: readonly ItemKind[],
-): ItemsParse {
-  if (typeof raw !== "string") return { ok: false, error: "코스를 골라 주세요." };
-  let arr: unknown;
-  try {
-    arr = JSON.parse(raw);
-  } catch {
-    return { ok: false, error: "코스를 읽지 못했어요." };
+export function reactErrorMessage(error: { code?: string; message?: string }): string {
+  if (error.code === "28000") return "로그인이 풀렸어요. 다시 로그인해 주세요.";
+  if ((error.code === "P0001" || error.code === "P0002") && error.message) return error.message;
+  return "저장하지 못했어요. 잠시 후 다시 시도해 주세요.";
+}
+
+// ---------------------------------------------------------------------------
+// 4단계: 마감과 다시 선택(docs/ITEMS_DESIGN.md §7 "제한 시간·마감 규칙")
+// ---------------------------------------------------------------------------
+
+/** 마감으로 고를 수 있는 가장 긴 시간(시간). */
+export const MAX_DEADLINE_HOURS = 24;
+/** 일정 시작까지 이 시간보다 적게 남으면 마감을 두지 않고 만든 사람이 바로 정한다(당일 일정 대비). */
+export const MIN_HOURS_FOR_DEADLINE = 3;
+/** 한 항목에 이어 받을 수 있는 카드의 합계(DB 의 item_cards.ord 한도와 같아야 한다). */
+export const MAX_CARDS_PER_ITEM = 40;
+
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+/**
+ * 만든 사람이 고를 수 있는 마감 시간의 상한(시간). 0 이면 마감을 두지 않는다.
+ * - 일정이 미래 날짜면 시작 시각(없으면 그 날 0시, 서울 시각)까지 남은 시간이 상한이고 24시간을 넘지 않는다.
+ * - 일정이 오늘(이전)이면 우선 상한을 두지 않는다(MVP 에서 추가). 시작 시각이 있고 3시간 미만 남았으면 마감을 두지 않는다.
+ * - 시작까지 3시간 미만이면 마감을 두지 않고 만든 사람이 바로 정한다.
+ */
+export function deadlineLimit(targetDate: string, startHour: number | null, now: Date = new Date()): number {
+  const today = new Date(now.getTime() + KST_OFFSET_MS).toISOString().slice(0, 10);
+  const hour = startHour ?? 0;
+  const startMs = Date.parse(`${targetDate}T${String(hour).padStart(2, "0")}:00:00+09:00`);
+  if (!Number.isFinite(startMs)) return 0;
+  const hoursLeft = (startMs - now.getTime()) / 3_600_000;
+  if (targetDate <= today) {
+    if (startHour !== null && hoursLeft < MIN_HOURS_FOR_DEADLINE) return 0;
+    return MAX_DEADLINE_HOURS;
   }
-  if (!Array.isArray(arr) || arr.length < 1 || arr.length > MAX_ITEMS) {
-    return { ok: false, error: `코스는 1~${MAX_ITEMS}곳으로 골라 주세요.` };
-  }
-  const out: ItemInput[] = [];
-  for (const [i, it] of (arr as Record<string, unknown>[]).entries()) {
-    if (!it || typeof it !== "object") return { ok: false, error: "코스를 읽지 못했어요." };
-    const kind = it.kind as ItemKind;
-    if (!ITEM_KINDS.includes(kind)) return { ok: false, error: "코스 종류가 올바르지 않아요." };
-    if ((kind === "place") !== (i === 0)) return { ok: false, error: "첫 곳은 추천 장소여야 하고, 나머지는 식당·카페예요." };
-    if (kind === "place") {
-      const m = typeof it.place_id === "number" ? mainFrom(it.place_id) : null;
-      if (!m) return { ok: false, error: "추천 장소를 찾을 수 없어요." };
-      out.push({ kind, name: m.name, address: null, lat: m.lat, lng: m.lng, url: null });
-      continue;
-    }
-    if (!allowedKinds.includes(kind)) return { ok: false, error: "고를 수 없는 종류예요." };
-    const name = typeof it.name === "string" ? it.name.trim() : "";
-    const lat = Number(it.lat);
-    const lng = Number(it.lng);
-    if (name.length < 1 || name.length > 60 || !inKorea(lat, lng)) return { ok: false, error: "장소 정보가 올바르지 않아요." };
-    const address = typeof it.address === "string" && it.address.trim() ? it.address.trim().slice(0, 100) : null;
-    const url = typeof it.url === "string" && KAKAO_PLACE_URL.test(it.url) ? it.url : null;
-    out.push({ kind, name, address, lat, lng, url });
-  }
-  return { ok: true, value: out };
+  if (hoursLeft < MIN_HOURS_FOR_DEADLINE) return 0;
+  return Math.min(MAX_DEADLINE_HOURS, Math.floor(hoursLeft));
+}
+
+/**
+ * 폼에서 받은 마감 시간(시간)을 확인한다. 상한이 0 이면 마감 없음(null)이다.
+ * 올바른 정수가 1~상한이 아니면 오류 문구를 돌려준다.
+ */
+export function parseDeadlineHours(raw: FormDataEntryValue | null, max: number): { ok: true; hours: number | null } | { ok: false; error: string } {
+  if (max <= 0) return { ok: true, hours: null };
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (!/^\d{1,2}$/.test(text)) return { ok: false, error: "투표 마감 시간을 골라 주세요." };
+  const hours = Number(text);
+  if (hours < 1 || hours > max) return { ok: false, error: `투표 마감은 1~${max}시간 중에서 골라 주세요.` };
+  return { ok: true, hours };
+}
+
+/** 마감까지 남은 시간을 사람이 읽는 문구로 바꾼다. 예: "5시간 12분", "40분", "1분 미만". 지났으면 null. */
+export function remainingLabel(ms: number): string | null {
+  if (!(ms > 0)) return null;
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "1분 미만";
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m}분`;
+  return m === 0 ? `${h}시간` : `${h}시간 ${m}분`;
+}
+
+/** DB 의 item_group_scores 가 돌려주는 분류별 반응 합계. */
+export interface GroupTally {
+  grp: string;
+  likes: number;
+  dislikes: number;
+  holds: number;
+}
+
+/** 안 본 분류에 주는 점수(탐색). 분류 반응 점수는 -1~1 이라 한 번이라도 좋아요가 많은 분류가 더 앞선다. */
+export const EXPLORE_BONUS = 0.3;
+/** 가까운 순에서 한 칸 멀어질 때마다 빼는 점수. */
+export const DISTANCE_STEP = 0.02;
+
+/** 분류 반응 점수 = (좋아요 − 싫어요) / 반응 수. 반응이 없으면 0. 보류도 반응 수에는 들어간다(싫지도 좋지도 않다는 뜻). */
+export function groupScore(t: GroupTally | undefined): number {
+  if (!t) return 0;
+  const total = t.likes + t.dislikes + t.holds;
+  return total === 0 ? 0 : (t.likes - t.dislikes) / total;
+}
+
+const cardKey = (c: { name: string; lat: number; lng: number }) => `${c.name}|${c.lat.toFixed(3)}|${c.lng.toFixed(3)}`;
+
+/**
+ * "다시 선택"에서 이어 줄 카드 묶음을 만든다. 이미 보여 준 카드는 빼고, 남은 후보를
+ * 점수 = 분류 반응 점수 + 탐색 보너스(아직 반응을 못 받은 분류) − 거리 감점(가까운 순에서 멀수록)로 정렬한다.
+ * 이유 문구는 점수에서 가장 큰 항으로 만든다. 거리는 보여 주지 않는다(결정 2026-12-10).
+ */
+export function pickNextDeck(
+  nearby: Nearby[],
+  baseName: string,
+  shown: { name: string; lat: number; lng: number }[],
+  tallies: GroupTally[],
+  size = DECK_SIZE,
+): DeckCard[] {
+  const seen = new Set(shown.map(cardKey));
+  const byGroup = new Map(tallies.map((t) => [t.grp, t]));
+  // 반응이 하나도 없으면(모두 안 누른 채 닫힌 경우) 탐색할 근거가 없으니 가까운 순을 지킨다.
+  const learning = tallies.some((t) => t.likes + t.dislikes + t.holds > 0);
+  const remaining = nearby.filter((n) => !seen.has(cardKey(n)));
+  const scored = remaining.map((n, i) => {
+    const tally = n.group ? byGroup.get(n.group) : undefined;
+    const known = tally !== undefined && tally.likes + tally.dislikes + tally.holds > 0;
+    const reaction = groupScore(tally);
+    const explore = learning && n.group && !known ? EXPLORE_BONUS : 0;
+    const score = reaction + explore - i * DISTANCE_STEP;
+    let reason = `${baseName}에서 가까운 순이에요`;
+    if (reaction > 0.2) reason = `모임에서 ${n.group} 반응이 좋았어요`;
+    else if (explore > 0 && explore >= Math.abs(reaction)) reason = "아직 못 본 종류예요";
+    return { n, score, reason, i };
+  });
+  scored.sort((a, b) => b.score - a.score || a.i - b.i);
+  return scored.slice(0, size).map(({ n, reason }) => ({
+    name: n.name,
+    address: n.address || null,
+    lat: n.lat,
+    lng: n.lng,
+    url: n.url,
+    label: n.kind_label || null,
+    grp: n.group || null,
+    reason,
+  }));
+}
+
+/** 마감 시각이 지났는지. 마감이 없거나 시각을 읽을 수 없으면 false. */
+export function deadlinePassed(deadlineAt: string | null | undefined, now: Date = new Date()): boolean {
+  if (!deadlineAt) return false;
+  const ms = Date.parse(deadlineAt);
+  return Number.isFinite(ms) && ms <= now.getTime();
 }

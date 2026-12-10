@@ -1,3 +1,4 @@
+import { PendingButton } from "@/components/pending-button";
 import { PART_LABEL, type PartKey, type Scored, type WeightAdjustment } from "@/lib/recommend";
 import type { EventBrief } from "@/lib/recommend-run";
 
@@ -51,9 +52,9 @@ export function RecommendationCards({ result, votes, headcount }: { result: Reco
               <span>{votes.counts.get(i + 1) ?? 0}표</span>
               {votes.onVote(i + 1) && (
                 <form action={votes.onVote(i + 1)}>
-                  <button type="submit" className="rounded-md border border-zinc-300 px-2 py-1 dark:border-zinc-700">
+                  <PendingButton pendingText="투표하는 중…" className="rounded-md border border-zinc-300 px-2 py-1 dark:border-zinc-700">
                     {votes.mine === i + 1 ? "내 투표 ✓" : "여기로 투표"}
-                  </button>
+                  </PendingButton>
                 </form>
               )}
             </div>

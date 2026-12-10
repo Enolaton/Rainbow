@@ -35,27 +35,72 @@ export async function searchStations(query: string): Promise<Region[] | null> {
 
 const CATEGORY_URL = "https://dapi.kakao.com/v2/local/search/category.json";
 
-/** 한 지점 주변(반경 1km)의 식당(FD6)·카페(CE7)를 가까운 순으로 찾는다. 호출에 실패하면 null. */
-export async function searchNearby(center: { lat: number; lng: number }, category: NearbyCategory): Promise<Nearby[] | null> {
+/** 보여 줄 후보 수와, 걸러낸 뒤에도 모자랄 때 더 받아 올 최대 쪽 수(한 쪽 15곳, 카카오 한도 45곳) */
+const SHOW = 10;
+const MAX_PAGES = 3;
+
+async function fetchCategoryPage(
+  key: string,
+  center: { lat: number; lng: number },
+  category: NearbyCategory,
+  page: number,
+): Promise<{ items: Nearby[]; end: boolean } | null> {
+  const url = `${CATEGORY_URL}?category_group_code=${category}&x=${center.lng}&y=${center.lat}&radius=1000&sort=distance&size=15&page=${page}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `KakaoAK ${key}` },
+    cache: "no-store",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    console.error(`kakao category failed: HTTP ${res.status}`);
+    return null;
+  }
+  const body = await res.json();
+  return { items: parseNearby(body), end: (body as { meta?: { is_end?: boolean } } | null)?.meta?.is_end !== false };
+}
+
+/**
+ * 가까운 순으로 후보를 찾는다. 첫 쪽을 받아 보고, 끝이 아니고 모자랄 때만 나머지 쪽을 한꺼번에 받는다
+ * (쪽마다 차례로 받으면 왕복이 쪽 수만큼 늘어난다). 결과 순서는 쪽 순서 그대로라 같은 입력이면 같은 결과다.
+ * 첫 쪽이 실패하면 null, 뒤쪽이 실패하면 거기까지 받은 것만 돌려준다.
+ */
+export async function searchNearby(
+  center: { lat: number; lng: number },
+  category: NearbyCategory,
+  accept: (n: Nearby) => boolean = () => true,
+  limit: number = SHOW,
+): Promise<Nearby[] | null> {
   const key = process.env.KAKAO_REST_API_KEY?.trim();
   if (!key) {
     console.error("KAKAO_REST_API_KEY 가 설정돼 있지 않아요.");
     return null;
   }
-  try {
-    const url = `${CATEGORY_URL}?category_group_code=${category}&x=${center.lng}&y=${center.lat}&radius=1000&sort=distance&size=15`;
-    const res = await fetch(url, {
-      headers: { Authorization: `KakaoAK ${key}` },
-      cache: "no-store",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      console.error(`kakao category failed: HTTP ${res.status}`);
-      return null;
+  const found: Nearby[] = [];
+  const seen = new Set<string>();
+  const add = (items: Nearby[]) => {
+    for (const n of items) {
+      const id = `${n.name}|${n.lat}|${n.lng}`;
+      if (seen.has(id) || !accept(n)) continue;
+      seen.add(id);
+      found.push(n);
     }
-    return parseNearby(await res.json());
+  };
+  try {
+    const first = await fetchCategoryPage(key, center, category, 1);
+    if (!first) return null;
+    add(first.items);
+    if (!first.end && found.length < limit) {
+      const pages = Array.from({ length: MAX_PAGES - 1 }, (_, i) => i + 2);
+      const rest = await Promise.all(pages.map((p) => fetchCategoryPage(key, center, category, p).catch(() => null)));
+      for (const r of rest) {
+        if (!r) break;
+        add(r.items);
+        if (r.end) break;
+      }
+    }
+    return found.slice(0, limit);
   } catch (e) {
     console.error("kakao category failed:", e instanceof Error ? e.name : "error");
-    return null;
+    return found.length > 0 ? found.slice(0, limit) : null;
   }
 }

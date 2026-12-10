@@ -10,6 +10,7 @@ import {
   shortlist,
   type EngineInput,
   type GroupType,
+  spreadTop,
   type PlaceInfo,
   type Person,
   type Scored,
@@ -364,7 +365,10 @@ async function compute(
   // 다시 추천이면 이전에 추천한 곳은 빼고 고른다. 빼고 나서 3곳이 안 되면 제외 없이 다시 고른다.
   let result = await rank(exclude.size > 0 ? placeInfos.filter((p) => !exclude.has(p.id)) : placeInfos);
   if (exclude.size > 0 && result.ranked.length < TOP_N) result = await rank(placeInfos);
-  const top: Scored[] = result.ranked.slice(0, TOP_N);
+  // 같은 동네 두 곳이 함께 나오지 않게 서로 떨어진 곳을 먼저 고른다(모자라면 점수 순으로 채운다).
+  const at = new Map<number, { lat: number; lng: number }>();
+  for (const [id, c] of coords) if (c.lat !== null && c.lng !== null) at.set(id, { lat: Number(c.lat), lng: Number(c.lng) });
+  const top: Scored[] = spreadTop(result.ranked, at, TOP_N);
 
   // 추천된 곳 근처에서 그날 열리는 행사(점수에는 반영하지 않고 보여주기만 한다).
   const events = await eventsNear(
