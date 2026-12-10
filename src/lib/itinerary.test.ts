@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptsKind, ADDABLE_KINDS, ITEM_KINDS, KIND_CATEGORY, KIND_LABELS, NEARBY_CATEGORIES, parseCategory, parseNearby, parseNewItem } from "./itinerary.ts";
+import { acceptsKind, ADDABLE_KINDS, ITEM_KINDS, KIND_CATEGORY, KIND_LABELS, NEARBY_CATEGORIES, parseCategory, parseNearby, pickDeck, likesNeeded, DECK_SIZE, REACTIONS, type Nearby } from "./itinerary.ts";
 
 test("주변 검색 응답: 이름·좌표가 맞는 것만, 도로명 주소를 먼저 쓴다", () => {
   const body = {
@@ -36,32 +36,57 @@ test("주변 검색 응답: 이름·좌표가 맞는 것만, 도로명 주소를
   assert.deepEqual(parseNearby(null), []);
 });
 
-const item = (over: object = {}) => JSON.stringify({ kind: "restaurant", name: "식당", lat: 37.5, lng: 127.0, ...over });
-
-test("새 항목 검증: 검색 결과에서 고른 값을 다듬어 받는다", () => {
-  const r = parseNewItem(item({ name: " 식당 ", address: " 서울 용산구 1 ", url: "https://place.map.kakao.com/9" }));
-  assert.ok(r.ok);
-  if (r.ok) assert.deepEqual(r.value, { kind: "restaurant", name: "식당", address: "서울 용산구 1", lat: 37.5, lng: 127, url: "https://place.map.kakao.com/9" });
+const near = (name: string, group: string, i = 0): Nearby => ({
+  name,
+  address: "서울",
+  lat: 37.5 + i * 0.001,
+  lng: 127,
+  url: `https://place.map.kakao.com/${i + 1}`,
+  kind_label: group,
+  group,
 });
 
-test("새 항목 검증: 잘못된 입력을 거른다", () => {
-  const bad = (raw: unknown) => assert.equal(parseNewItem(raw).ok, false);
-  bad(undefined);
-  bad("not json");
-  bad("[]");
-  bad("null");
-  bad(item({ kind: "place" })); // 첫 장소는 따로 확정한다
-  bad(item({ kind: "lunch" })); // 옛 종류
-  bad(item({ kind: "park" })); // 아직 담을 수 없는 종류(카드 단계에서 연다)
-  bad(item({ lat: 10 })); // 한국 밖
-  bad(item({ name: "" }));
-  bad(item({ name: "가".repeat(61) }));
+test("카드 묶음: 처음 3장은 서로 다른 분류로, 나머지는 가까운 순으로 채우고 10장까지만", () => {
+  const list = [
+    near("한식1", "한식", 0),
+    near("한식2", "한식", 1),
+    near("일식1", "일식", 2),
+    near("분식1", "분식", 3),
+    ...Array.from({ length: 12 }, (_, i) => near(`기타${i}`, "한식", 4 + i)),
+  ];
+  const deck = pickDeck(list, "신촌·이대역");
+  assert.equal(deck.length, DECK_SIZE);
+  assert.deepEqual(deck.slice(0, 3).map((c) => c.grp), ["한식", "일식", "분식"]);
+  assert.deepEqual(deck.slice(0, 3).map((c) => c.name), ["한식1", "일식1", "분식1"]);
+  assert.equal(deck[3].name, "한식2"); // 나머지는 가까운 순
+  assert.ok(deck.slice(0, 3).every((c) => c.reason.includes("여러 종류")));
+  assert.ok(deck.slice(3).every((c) => c.reason.startsWith("신촌·이대역에서")));
+  assert.equal(new Set(deck.map((c) => c.name)).size, deck.length); // 같은 곳이 두 번 나오지 않는다
 });
 
-test("새 항목 검증: 카카오 주소가 아닌 링크는 버린다", () => {
-  const r = parseNewItem(item({ url: "https://evil.example/" }));
-  assert.ok(r.ok);
-  if (r.ok) assert.equal(r.value.url, null);
+test("카드 묶음: 후보가 적으면 있는 만큼, 분류가 없으면 탐색 없이 가까운 순", () => {
+  assert.equal(pickDeck([], "기준").length, 0);
+  const deck = pickDeck([near("가", "", 0), near("나", "", 1)], "기준");
+  assert.deepEqual(deck.map((c) => c.name), ["가", "나"]);
+  assert.equal(deck[0].grp, null);
+  assert.ok(deck.every((c) => c.reason.startsWith("기준에서")));
+});
+
+test("최소 기준은 투표자의 절반 이상이다", () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 8].map(likesNeeded), [1, 1, 2, 2, 3, 4]);
+});
+
+test("반응 종류는 DB 의 item_reactions 제약과 같다", async () => {
+  const { readFileSync } = await import("node:fs");
+  const sql = readFileSync(new URL("../../supabase/migrations/20261210000200_item_cards.sql", import.meta.url), "utf8");
+  const m = sql.match(/reaction in \(([^)]*)\)/);
+  assert.ok(m, "반응 제약을 찾지 못했어요");
+  assert.deepEqual([...m![1].matchAll(/'(\w+)'/g)].map((x) => x[1]).sort(), [...REACTIONS].sort());
+  // 카드로 열 수 있는 종류(ADDABLE_KINDS)는 open_outing_item 이 받는 종류에 모두 들어 있다
+  const open = sql.match(/p_kind not in \(([^)]*)\)/);
+  assert.ok(open, "열 수 있는 종류 목록을 찾지 못했어요");
+  const allowed = [...open![1].matchAll(/'(\w+)'/g)].map((x) => x[1]);
+  for (const k of ADDABLE_KINDS) assert.ok(allowed.includes(k), k);
 });
 
 test("항목 종류: 라벨이 모든 종류에 있고, 담을 수 있는 종류는 모두 검색 분류가 있다", () => {
