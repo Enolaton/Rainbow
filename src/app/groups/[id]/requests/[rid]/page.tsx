@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import type { PublicMember } from "@/lib/groups";
 import { budgetLabel, isUuid, moodLabel, purposesLabel, todayKst } from "@/lib/outings";
 import { KIND_LABELS, MAX_ITEMS, type ItemKind } from "@/lib/itinerary";
+import { PendingButton } from "@/components/pending-button";
 import { RecommendationCards, type RecommendationResult } from "@/components/recommendation-cards";
 import { createClient } from "@/lib/supabase/server";
 import { windowLabel } from "@/lib/time-window";
@@ -118,65 +119,6 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
         </p>
       </div>
 
-      <section className="w-full text-left">
-        <h2 className="mb-2 text-sm font-medium">함께 가는 사람</h2>
-        <ul className="flex flex-col gap-2">
-          {rows.map((p) => (
-            <li key={p.user_id} className="flex items-center justify-between rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700">
-              <span>
-                {names.get(p.user_id) ?? "멤버"}
-                {p.user_id === myId ? " · 나" : ""}
-              </span>
-              <span className={p.submitted_at ? "text-sm text-green-700 dark:text-green-400" : "text-sm text-zinc-500"}>
-                {p.submitted_at ? "입력 완료" : "입력 전"}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      {iAmParticipant && collecting && (
-        <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">내 조건</h2>
-          {myInput && (
-            <p className="mb-3 text-xs text-zinc-500">
-              저장됨: {myInput.start_label} · {moodLabel(myInput.mood)} · 이동 {toleranceLabel(myInput.travel_tolerance)}
-            </p>
-          )}
-          <ConditionForm
-            groupId={id}
-            requestId={rid}
-            defaults={defaults}
-            saved={Boolean(myInput)}
-          />
-        </section>
-      )}
-
-      {!iAmParticipant && <p className="text-sm text-zinc-500">이번 일정에는 참여하지 않아요.</p>}
-      {collecting && !allDone && rows.length > 0 && (
-        <p className="text-sm text-zinc-500">
-          아직 입력하지 않은 사람: {rows.filter((p) => !p.submitted_at).map((p) => names.get(p.user_id) ?? "멤버").join(", ")}
-        </p>
-      )}
-
-      {rec && (
-        <section className="w-full text-left">
-          <div className="mb-2 flex items-start justify-between gap-2">
-            <h2 className="text-sm font-medium">추천 장소</h2>
-            <ShareButton recommendationId={rec.id} />
-          </div>
-          <RecommendationCards
-            headcount={rows.length}
-            result={rec.result as RecommendationResult}
-            votes={{
-              counts,
-              mine: myVote,
-              onVote: (choice) => (canVote ? voteAction.bind(null, rec.id, choice, id, rid) : undefined),
-            }}
-          />
-        </section>
-      )}
-
       {request.status === "confirmed" && items.length > 0 && (
         <section className="w-full text-left">
           <h2 className="mb-2 text-sm font-medium">확정된 코스</h2>
@@ -202,19 +144,124 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
         </section>
       )}
 
+      {isCreator && request.status === "confirmed" && items.length > 0 && items.length < MAX_ITEMS && (
+        <section className="w-full text-left">
+          <h2 className="mb-2 text-sm font-medium">일정 추가하기</h2>
+          <AddItemPanel key={items.length} groupId={id} requestId={rid} lastName={items[items.length - 1].name ?? ""} />
+        </section>
+      )}
+
+      {request.status === "confirmed" ? (
+        <details className="w-full text-left">
+          <summary className="cursor-pointer text-sm font-medium">함께 가는 사람 ({rows.length}명)</summary>
+          <div className="mt-2">
+        <ul className="flex flex-col gap-2">
+          {rows.map((p) => (
+            <li key={p.user_id} className="flex items-center justify-between rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700">
+              <span>
+                {names.get(p.user_id) ?? "멤버"}
+                {p.user_id === myId ? " · 나" : ""}
+              </span>
+              <span className={p.submitted_at ? "text-sm text-green-700 dark:text-green-400" : "text-sm text-zinc-500"}>
+                {p.submitted_at ? "입력 완료" : "입력 전"}
+              </span>
+            </li>
+          ))}
+        </ul>
+          </div>
+        </details>
+      ) : (
+      <section className="w-full text-left">
+        <h2 className="mb-2 text-sm font-medium">함께 가는 사람</h2>
+        <ul className="flex flex-col gap-2">
+          {rows.map((p) => (
+            <li key={p.user_id} className="flex items-center justify-between rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700">
+              <span>
+                {names.get(p.user_id) ?? "멤버"}
+                {p.user_id === myId ? " · 나" : ""}
+              </span>
+              <span className={p.submitted_at ? "text-sm text-green-700 dark:text-green-400" : "text-sm text-zinc-500"}>
+                {p.submitted_at ? "입력 완료" : "입력 전"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+      )}
+
+      {iAmParticipant && collecting && (
+        <section className="w-full text-left">
+          <h2 className="mb-2 text-sm font-medium">내 조건</h2>
+          {myInput && (
+            <p className="mb-3 text-xs text-zinc-500">
+              저장됨: {myInput.start_label} · {moodLabel(myInput.mood)} · 이동 {toleranceLabel(myInput.travel_tolerance)}
+            </p>
+          )}
+          <ConditionForm
+            groupId={id}
+            requestId={rid}
+            defaults={defaults}
+            saved={Boolean(myInput)}
+          />
+        </section>
+      )}
+
+      {!iAmParticipant && <p className="text-sm text-zinc-500">이번 일정에는 참여하지 않아요.</p>}
+      {collecting && !allDone && rows.length > 0 && (
+        <p className="text-sm text-zinc-500">
+          아직 입력하지 않은 사람: {rows.filter((p) => !p.submitted_at).map((p) => names.get(p.user_id) ?? "멤버").join(", ")}
+        </p>
+      )}
+
+      {rec && (request.status === "confirmed" ? (
+        <details className="w-full text-left">
+          <summary className="cursor-pointer text-sm font-medium">추천 장소 다시 보기</summary>
+          <div className="mt-2">
+          <div className="mb-2 flex items-start justify-between gap-2">
+            <ShareButton recommendationId={rec.id} />
+          </div>
+          <RecommendationCards
+            headcount={rows.length}
+            result={rec.result as RecommendationResult}
+            votes={{
+              counts,
+              mine: myVote,
+              onVote: (choice) => (canVote ? voteAction.bind(null, rec.id, choice, id, rid) : undefined),
+            }}
+          />
+          </div>
+        </details>
+      ) : (
+        <section className="w-full text-left">
+          <div className="mb-2 flex items-start justify-between gap-2">
+            <h2 className="text-sm font-medium">추천 장소</h2>
+            <ShareButton recommendationId={rec.id} />
+          </div>
+          <RecommendationCards
+            headcount={rows.length}
+            result={rec.result as RecommendationResult}
+            votes={{
+              counts,
+              mine: myVote,
+              onVote: (choice) => (canVote ? voteAction.bind(null, rec.id, choice, id, rid) : undefined),
+            }}
+          />
+        </section>
+      ))}
+
       {rec && canRate && (
         <section className="w-full text-left">
           <h2 className="mb-2 text-sm font-medium">다녀오셨나요?</h2>
           <div className="flex items-center gap-2">
             {([[1, "좋았어요"], [-1, "별로예요"]] as const).map(([value, label]) => (
               <form key={value} action={rateAction.bind(null, rec.id, value, id, rid)}>
-                <button
-                  type="submit"
+                <PendingButton
+                  pendingText="저장하는 중…"
                   className={`rounded-md border px-3 py-1.5 text-sm ${myRating === value ? "border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-900" : "border-zinc-300 dark:border-zinc-700"}`}
                 >
                   {label}
                   {myRating === value ? " ✓" : ""}
-                </button>
+                </PendingButton>
               </form>
             ))}
           </div>
@@ -239,13 +286,6 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
         </section>
       )}
 
-      {isCreator && request.status === "confirmed" && items.length > 0 && items.length < MAX_ITEMS && (
-        <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">일정 추가하기</h2>
-          <AddItemPanel groupId={id} requestId={rid} lastName={items[items.length - 1].name ?? ""} />
-        </section>
-      )}
-
       {isCreator && recResult && recResult.places.length > 0 && request.status === "confirmed" && items.length === 1 && (
         <section className="w-full text-left">
           <h2 className="mb-2 text-sm font-medium">첫 장소 바꾸기</h2>
@@ -261,9 +301,13 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {iAmParticipant && allDone && (collecting || request.status === "recommended") && (
         <form action={retryRecommendation.bind(null, rid, id)} className="w-full">
-          <button type="submit" className="w-full rounded-lg border border-zinc-300 px-4 py-3 text-sm dark:border-zinc-700">
+          <PendingButton
+            pendingText="추천을 계산하는 중…"
+            hint="이동시간을 조회해서 10~20초 걸려요. 잠시만 기다려 주세요."
+            className="w-full rounded-lg border border-zinc-300 px-4 py-3 text-sm dark:border-zinc-700"
+          >
             {collecting ? "추천 받기" : "다시 추천받기"}
-          </button>
+          </PendingButton>
           {!collecting && <p className="mt-1 text-center text-xs text-zinc-500">지금까지 추천한 곳은 빼고 다시 골라요.</p>}
         </form>
       )}

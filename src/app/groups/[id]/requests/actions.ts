@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isUuid, parseConditionForm, parseRequestForm } from "@/lib/outings";
 import type { PublicMember } from "@/lib/groups";
@@ -246,7 +247,8 @@ export async function addItemAction(_prev: ItemActionState, form: FormData): Pro
     p_url: it.url,
   });
   if (error) return itemError("add_outing_item", error, where.here, "담지 못했어요.");
-  redirect(where.here);
+  revalidatePath(where.here); // 이동하지 않고 그 자리에서 새로 읽어 화면 위치를 유지한다
+  return {};
 }
 
 /** 마지막 항목을 뺀다(첫 장소는 뺄 수 없다). */
@@ -260,5 +262,6 @@ export async function removeLastItemAction(_prev: ItemActionState, form: FormDat
 
   const { error } = await supabase.rpc("remove_outing_item", { p_request_id: where.requestId });
   if (error) return itemError("remove_outing_item", error, where.here, "빼지 못했어요.");
-  redirect(where.here);
+  revalidatePath(where.here);
+  return {};
 }
