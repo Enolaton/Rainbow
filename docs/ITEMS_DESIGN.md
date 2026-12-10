@@ -9,7 +9,7 @@
 
 - 일정 = `outing_requests` 한 행(날짜, 시각, 예산, 목적, 참여자). 조건 입력(`request_inputs`: 출발지·기분·이동 허용도)은 일정×사람 단위.
 - 추천 = `recommendations` 한 행에 **일정 전체의 3곳**(121곳 중), 투표 = `votes(recommendation_id, user_id, choice 1~3)`.
-- 확정(`confirm_outing`) = 만든 사람이 `outing_items`에 **main 1곳 + 식당·카페(lunch/dinner/cafe/drink)를 직접 골라** 순서대로 저장. 식당·카페는 추천 없이 카카오 반경 1km 검색 결과에서 사람이 고른다.
+- (옛 방식, 폐기) 만든 사람이 `confirm_outing`으로 main 1곳과 식당·카페를 한 번에 확정하던 구조는 카드 반응 흐름(`open_outing_item` 등)으로 대체됐고, 정리 마이그레이션(`20261210000500`)에서 함수를 지웠다.
 
 ## 2. 목표 흐름
 
@@ -73,7 +73,7 @@
 - `outing_items`: `kind`를 `place`/`restaurant`/`cafe`/`park`/`shopping`/`culture`/`drink`/`activity`로(기존 main·lunch·dinner·cafe·drink 이전), `status`(`collecting`·`reacting`·`confirmed`), 확정 전에는 이름·좌표가 비어 있을 수 있게 한다.
 - 카드 묶음 `item_cards(item_id, position, name, category, lat, lng, distance_m, source, source_id, reason)`와 반응 `item_reactions(card_id, user_id, reaction)`(`like`/`dislike`/`hold`, 카드×사람당 1행). 반응은 본인 것만 쓰고 모임원은 집계만 본다(투표 `votes`의 RLS와 같은 원칙).
 - 기존 `recommendations`·`votes`는 첫 항목(장소)에 그대로 쓴다. `item_id` 로 첫 장소의 추천·투표를 카드 표에 잇는 일은 하지 않기로 했다(3단계에서 결정).
-- 함수: `add_outing_item(request_id, kind)`(만든 사람만, 직전 항목이 확정된 경우만), `react_card(card_id, reaction)`, `confirm_outing_item(item_id, card_id)`. 카드 후보 생성은 서버(카카오 검색 키 보유)에서 한다.
+- 함수: `open_outing_item(request_id, kind, cards, deadline_hours)`(만든 사람만, 직전 항목이 확정된 경우만), `react_card(card_id, reaction)`, `confirm_outing_item(item_id, card_id)`. 카드 후보 생성은 서버(카카오 검색 키 보유)에서 한다.
 - 기존 데이터 이전: 확정된 일정은 항목 `confirmed`로, 첫 추천은 position 1 항목에 연결. 운영 데이터가 거의 없어(테스트 위주) 비용은 작다.
 - 혼잡도 구간은 항목에 따로 두지 않고 **일정의 시각 구간 전체**를 쓴다(항목별 시간 배정은 하지 않는 결정). 카카오 후보에는 혼잡도 자료가 없어 쓰지 않는다.
 
@@ -83,6 +83,8 @@
 2. 항목 구조와 "일정 추가하기"(장소 항목을 항목으로). **구현됨**(`20261210000100_outing_items_flow.sql`, 확장만이라 옛 앱도 동작. 후보는 카카오 분류를 "한식 · 곰탕"처럼 큰 분류 먼저 보여 주고, 식당에서는 술집·간식·구내식당 등을 빼고 술은 술집만 보여 준다): 추천 3곳 투표 뒤 만든 사람이 `confirm_first_place`로 첫 장소를 확정하고(담은 항목이 없을 때만 바꿀 수 있다), `add_outing_item`으로 직전 항목 근처의 식당·카페·술을 하나씩 덧붙이며(12곳까지), `remove_outing_item`으로 마지막 항목을 뺀다. 화면은 항목을 `confirmed`만 읽는다. 후보를 직접 고르는 방식은 3단계의 카드 반응이 대신한다. **정리(4단계 뒤 마이그레이션)**: 옛 `confirm_outing`, `outing_requests.meals`와 `create_outing_request`의 `p_meals`, 앱의 `MEALS`를 함께 지운다(앞서 지우면 옛 앱이 깨진다).
 3. 카드 추천·반응·다수결. **구현됨(식당·카페·술)**(`20261210000200_item_cards.sql`): 일정 추가하기에서 종류를 고르면 `open_outing_item`이 직전 항목 근처 후보로 **카드 10장**(처음 3장은 서로 다른 큰 분류, 나머지는 가까운 순)과 **그 시점의 투표자 명단**(`item_voters`)을 저장한다. 투표자는 카드마다 좋아요/싫어요/보류(`react_card`)를 누르고(안 누른 카드 먼저, 보류는 마지막에 다시), 반응은 본인에게만 보인다. **내가 모든 카드에 반응한 뒤에만** 카드별 좋아요 수를 본다(`item_tally`, 먼저 보면 다른 사람에게 끌리므로). 만든 사람은 **좋아요가 가장 많은 카드 중 하나**로 확정하고(`confirm_outing_item`, 동률이면 그중 하나·좋아요 0이면 확정 불가) 항목을 취소할 수 있다(`cancel_outing_item`). 투표자별 반응 수는 모두에게 진행 상황으로 보인다. 옛 직접 담기 화면은 이 흐름으로 대신했다(DB 의 `add_outing_item`은 정리 마이그레이션 때까지 남김). `remove_outing_item`은 투표 중인 항목이 있으면 거부한다. 나머지 종류(공원·쇼핑·문화·체험)는 카카오 검색 방식(키워드·CT1 등)이 달라 뒤 단계에서 연다. **4단계로 미룬 것**: 제한 시간(`deadline_at`)·전원 반응 시 자동 닫기·기준 넘으면 자동 확정·"다시 선택"과 "더 보기"(새 10장)·분류 반응 학습·앱 안 알림. `item_id`로 첫 장소의 추천·투표를 카드 표에 잇는 일은 하지 않기로 했다(첫 장소는 기존 `recommendations`/`votes` 그대로).
 4. 마감·전원 반응 시 닫기·자동 확정·다시 선택·학습. **구현됨**(`20261210000400_item_deadline.sql`, 확장만이라 옛 앱도 동작): 항목을 열 때 만든 사람이 **투표 마감**(1~24시간)을 고르고(`deadline_at`; 일정 시작까지 3시간 미만이면 마감 없음, 시작이 24시간보다 가까우면 그 시간이 상한, 오늘 일정은 우선 상한 없음), 투표자 **전원이 모든 카드에 반응하거나 마감이 지나면** 항목이 닫힌다(`settle_outing_item`, `react_card` 안에서도 전원 반응을 보고 닫는다. 마감은 주기 작업 없이 **읽을 때 판정**하고, 화면을 연 사람의 브라우저가 마감 시각에 닫거나 다음에 누가 열 때 서버가 닫는다). 결과가 **하나이고 좋아요가 인원의 절반 이상이면 자동 확정**(`confirm_how = 'auto'`, 코스에 "투표 결과로 정해졌어요 · 좋아요 N표"로 표시)하고, 동률이거나 기준 미달이면 `closed` 로 두어 만든 사람이 고르거나(최다 좋아요로 정하기) **다시 선택**(`reselect_outing_item`: 이전 반응은 그대로 두고 새 카드 10장을 이어 받으며 합계 40장까지, 마감은 다시 정한다)한다. 닫힌 항목의 좋아요 수는 반응하지 않은 모임원에게도 보인다. **학습**: `item_group_scores`(만든 사람만, 분류별 좋아요·싫어요·보류 합계)로 새 카드 순서를 점수 = 분류 반응 점수(좋아요−싫어요 / 반응 수) + 탐색 보너스(0.3, 아직 반응이 없는 분류) − 거리 감점(칸당 0.02)로 정한다(`pickNextDeck`). **앱 안 표시**: 닫힘·자동 확정·결과 문구를 요청 화면에 보여 주고 실시간으로 갱신한다. 푸시 알림과 마감 연장은 MVP 이후, 오늘 일정의 마감 상한도 MVP 단계에서 넣는다.
+5. 정리. **정리 1/2 구현됨**(`20261210000500_drop_legacy_items.sql`): 옛 `confirm_outing`·`add_outing_item`을 지우고, `meals` 인자 없는 `create_outing_request`를 새로 만들고 `outing_requests.meals`를 NULL 허용으로 풀었다(앱은 meals를 보내지 않는다). **정리 2/2(새 앱 배포 확인 뒤)**: 옛 `create_outing_request`(meals 인자 있는 것)와 `outing_requests.meals` 컬럼을 지운다.
+
 각 단계는 마이그레이션을 앱과 함께 배포한다(호환되지 않는 변경이 있어서).
 
 ## 4. 식당 카드의 분류
