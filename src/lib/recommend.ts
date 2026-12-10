@@ -3,7 +3,7 @@
 //   C 혼잡도, A 참여자 연령대 소비 비중, P 취향·기분·목적, D 이동 적합도, W 날씨, B 예산
 // Next 의존성이 없는 순수 함수라 테스트할 수 있다. 데이터 읽기·API 호출은 recommend-run.ts 가 맡는다.
 
-import { travelFit, travelScore, type Tolerance, type TravelFit } from "./travel.ts";
+import { haversineKm, travelFit, travelScore, type Tolerance, type TravelFit } from "./travel.ts";
 
 export type GroupType = "family" | "friends" | "date" | "solo";
 export type PartKey = "C" | "A" | "P" | "D" | "W" | "B";
@@ -559,6 +559,38 @@ export function coverPurposes(ranked: Scored[], purposes: readonly string[], pla
  * input.travel 에 직선거리로 어림한 시간(estimateMinutes)을 넣으면 너무 먼 곳이 미리 빠지고 이동 점수도 반영돼,
  * 정작 이동 조건 때문에 최종 후보가 3곳보다 적게 남는 일이 줄어든다.
  */
+/** 최종 추천에서 두 곳 사이에 둘 최소 거리(km). 신촌 스타광장과 신촌·이대역처럼 같은 동네 두 곳이 함께 나오지 않게 한다. */
+export const MIN_SPREAD_KM = 1;
+
+/**
+ * 순위 목록에서 k 곳을 고르되, 이미 고른 곳에서 minKm 안에 있는 곳은 건너뛴다(점수 순서는 유지).
+ * 건너뛰고 나서 k 곳이 안 되면 건너뛴 곳을 점수 순으로 채워 항상 k 곳(후보가 있으면)을 돌려준다.
+ * 좌표를 모르는 곳은 거리 판단을 하지 않고 그대로 둔다.
+ */
+export function spreadTop<T extends { place_id: number }>(
+  ranked: T[],
+  at: Map<number, { lat: number; lng: number }>,
+  k: number,
+  minKm: number = MIN_SPREAD_KM,
+): T[] {
+  const picked: T[] = [];
+  const skipped: T[] = [];
+  for (const r of ranked) {
+    if (picked.length >= k) break;
+    const p = at.get(r.place_id);
+    const tooClose = p !== undefined && picked.some((q) => {
+      const o = at.get(q.place_id);
+      return o !== undefined && haversineKm(p, o) < minKm;
+    });
+    (tooClose ? skipped : picked).push(r);
+  }
+  for (const r of skipped) {
+    if (picked.length >= k) break;
+    picked.push(r);
+  }
+  return picked.sort((a, b) => ranked.indexOf(a) - ranked.indexOf(b));
+}
+
 export function shortlist(input: EngineInput, k: number): PlaceInfo[] {
   const { ranked } = scorePlaces(input);
   const byId = new Map(input.places.map((p) => [p.id, p]));

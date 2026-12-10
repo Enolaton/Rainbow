@@ -23,6 +23,7 @@ import {
   type EngineInput,
   type PlaceInfo,
   type Person,
+  spreadTop,
 } from "./recommend.ts";
 
 function place(over: Partial<PlaceInfo> & { id: number }): PlaceInfo {
@@ -416,4 +417,29 @@ test("날씨를 쓰지 않으면(오늘이 아닌 날짜) 비 오는 날 야외 
   assert.ok(!without.used.includes("W"));
   assert.equal(without.ranked[0].parts.W, undefined);
   assert.equal(without.excluded.weather, 0);
+});
+
+test("같은 입력이면 후보 순서가 달라도 순위와 점수가 같다(무작위 요소가 없다)", () => {
+  const people = [person({ id: "a", mood: "calm" })];
+  const ps = [1, 2, 3, 4, 5].map((id) => place({ id, congest_lvl: id % 2 ? "여유" : "보통", pay_cnt: 100 + id * 7 }));
+  const a = scorePlaces(base(ps, people)).ranked.map((r) => [r.place_id, r.score]);
+  const b = scorePlaces(base([...ps].reverse(), people)).ranked.map((r) => [r.place_id, r.score]);
+  const c = scorePlaces(base(ps, people)).ranked.map((r) => [r.place_id, r.score]);
+  assert.deepEqual(a, b);
+  assert.deepEqual(a, c);
+});
+
+test("spreadTop: 가까운 곳은 건너뛰고 떨어진 곳을 먼저 고르며, 모자라면 점수 순으로 채운다", () => {
+  const ranked = [1, 2, 3, 4].map((id) => ({ place_id: id }));
+  const at = new Map([
+    [1, { lat: 37.5567, lng: 126.9391 }],
+    [2, { lat: 37.5565, lng: 126.9369 }], // 1 에서 약 0.2km
+    [3, { lat: 37.5340, lng: 126.9657 }], // 먼 곳
+    [4, { lat: 37.5600, lng: 126.9250 }], // 1 에서 약 1.3km
+  ]);
+  assert.deepEqual(spreadTop(ranked, at, 3).map((r) => r.place_id), [1, 3, 4]);
+  assert.deepEqual(spreadTop(ranked, at, 4).map((r) => r.place_id), [1, 2, 3, 4]);
+  const close = new Map([[1, at.get(1)!], [2, at.get(2)!]]);
+  assert.deepEqual(spreadTop(ranked.slice(0, 2), close, 2).map((r) => r.place_id), [1, 2]);
+  assert.deepEqual(spreadTop(ranked, new Map(), 3).map((r) => r.place_id), [1, 2, 3]);
 });
