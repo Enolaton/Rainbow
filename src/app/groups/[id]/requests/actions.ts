@@ -4,10 +4,11 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isUuid, parseConditionForm, parseRequestForm } from "@/lib/outings";
 import type { PublicMember } from "@/lib/groups";
-import { acceptsKind, ADDABLE_KINDS, KIND_CATEGORY, pickDeck, REACTIONS, type ItemKind } from "@/lib/itinerary";
+import { acceptsKind, ADDABLE_KINDS, KIND_CATEGORY, pickDeck, type ItemKind } from "@/lib/itinerary";
 import { searchNearby, searchStations } from "@/lib/kakao-local";
 import type { Region } from "@/lib/regions";
 import { runRecommendation } from "@/lib/recommend-run";
+import { currentUserId } from "@/lib/supabase/auth";
 import { createClient } from "@/lib/supabase/server";
 
 export interface RequestFormState {
@@ -33,15 +34,15 @@ export async function createRequest(_prev: RequestFormState, form: FormData): Pr
   if (!isUuid(groupId)) return { errors: { form: "그룹을 찾을 수 없어요." }, values };
 
   const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) redirect(`/login?next=${encodeURIComponent(`/groups/${groupId}/requests/new`)}`);
+  const userId = await currentUserId(supabase);
+  if (!userId) redirect(`/login?next=${encodeURIComponent(`/groups/${groupId}/requests/new`)}`);
 
   const { data: group } = await supabase.from("groups").select("id").eq("id", groupId).maybeSingle();
   if (!group) return { errors: { form: "그룹을 찾을 수 없어요." }, values };
   const { data: members } = await supabase.rpc("group_members_public", { p_group_id: groupId });
   const memberIds = ((members ?? []) as PublicMember[]).map((m) => m.user_id);
 
-  const parsed = parseRequestForm(form, memberIds, userData.user.id);
+  const parsed = parseRequestForm(form, memberIds, userId);
   if (!parsed.ok) return { errors: parsed.errors, values };
 
   const { data: requestId, error } = await supabase.rpc("create_outing_request", {
@@ -73,8 +74,8 @@ export async function searchStationsAction(query: string): Promise<RegionSearchS
   if (q.length < 1) return { regions: [] };
 
   const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) return { regions: [], error: "로그인이 필요해요." };
+  const userId = await currentUserId(supabase);
+  if (!userId) return { regions: [], error: "로그인이 필요해요." };
 
   const regions = await searchStations(q);
   if (regions === null) return { regions: [], error: `검색하지 못했어요. ${GENERIC}` };
@@ -93,8 +94,8 @@ export async function saveCondition(_prev: RequestFormState, form: FormData): Pr
   if (!parsed.ok) return { errors: parsed.errors, values };
 
   const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) redirect(`/login?next=${encodeURIComponent(here)}`);
+  const userId = await currentUserId(supabase);
+  if (!userId) redirect(`/login?next=${encodeURIComponent(here)}`);
 
   const { error } = await supabase.rpc("submit_request_input", {
     p_request_id: requestId,
@@ -125,14 +126,14 @@ export async function retryRecommendation(requestId: string, groupId: string): P
   if (!isUuid(requestId) || !isUuid(groupId)) return;
   const here = `/groups/${groupId}/requests/${requestId}`;
   const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) redirect(`/login?next=${encodeURIComponent(here)}`);
+  const userId = await currentUserId(supabase);
+  if (!userId) redirect(`/login?next=${encodeURIComponent(here)}`);
 
   const { data: me } = await supabase
     .from("request_participants")
     .select("user_id")
     .eq("request_id", requestId)
-    .eq("user_id", userData.user.id)
+    .eq("user_id", userId)
     .maybeSingle();
   const { data: request } = await supabase.from("outing_requests").select("status").eq("id", requestId).maybeSingle();
   if (!me || !request) redirect(here);
@@ -146,8 +147,8 @@ export async function voteAction(recommendationId: string, choice: number, group
   if (!isUuid(recommendationId) || !isUuid(groupId) || !isUuid(requestId)) return;
   const here = `/groups/${groupId}/requests/${requestId}`;
   const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) redirect(`/login?next=${encodeURIComponent(here)}`);
+  const userId = await currentUserId(supabase);
+  if (!userId) redirect(`/login?next=${encodeURIComponent(here)}`);
   const { error } = await supabase.rpc("cast_vote", { p_recommendation_id: recommendationId, p_choice: choice });
   if (error && error.code !== "P0001" && error.code !== "P0002") console.error("cast_vote failed:", error.code);
   redirect(here);
@@ -158,8 +159,8 @@ export async function rateAction(recommendationId: string, rating: number, group
   if (!isUuid(recommendationId) || !isUuid(groupId) || !isUuid(requestId) || (rating !== 1 && rating !== -1)) return;
   const here = `/groups/${groupId}/requests/${requestId}`;
   const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) redirect(`/login?next=${encodeURIComponent(here)}`);
+  const userId = await currentUserId(supabase);
+  if (!userId) redirect(`/login?next=${encodeURIComponent(here)}`);
   const { error } = await supabase.rpc("rate_outing", { p_recommendation_id: recommendationId, p_rating: rating });
   if (error && error.code !== "P0001" && error.code !== "P0002") console.error("rate_outing failed:", error.code);
   redirect(here);
@@ -194,8 +195,8 @@ export async function confirmFirstPlaceAction(_prev: ItemActionState, form: Form
   if (!Number.isInteger(placeId) || placeId < 1) return { error: "첫 장소를 골라 주세요." };
 
   const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) redirect(`/login?next=${encodeURIComponent(where.here)}`);
+  const userId = await currentUserId(supabase);
+  if (!userId) redirect(`/login?next=${encodeURIComponent(where.here)}`);
 
   const { error } = await supabase.rpc("confirm_first_place", { p_request_id: where.requestId, p_place_id: placeId });
   if (error) return itemError("confirm_first_place", error, where.here, "확정하지 못했어요.");
@@ -214,11 +215,11 @@ export async function openItemAction(_prev: ItemActionState, form: FormData): Pr
   if (typeof kind !== "string" || !ADDABLE_KINDS.includes(kind as ItemKind) || !category) return { error: "고를 수 없는 종류예요." };
 
   const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) redirect(`/login?next=${encodeURIComponent(where.here)}`);
+  const userId = await currentUserId(supabase);
+  if (!userId) redirect(`/login?next=${encodeURIComponent(where.here)}`);
 
   const { data: request } = await supabase.from("outing_requests").select("id, created_by, status").eq("id", where.requestId).maybeSingle();
-  if (!request || request.created_by !== userData.user.id) return { error: "요청을 찾을 수 없어요." };
+  if (!request || request.created_by !== userId) return { error: "요청을 찾을 수 없어요." };
   const { data: last } = await supabase
     .from("outing_items")
     .select("name, lat, lng")
@@ -243,24 +244,6 @@ export async function openItemAction(_prev: ItemActionState, form: FormData): Pr
   return {};
 }
 
-/**
- * 카드에 반응한다. 반응마다 화면을 새로 읽으면 느리므로 이 함수는 저장만 하고, 화면은 낙관적으로 먼저 바꾼다.
- * 투표자인지·투표 중인지는 DB 함수가 확인한다.
- */
-export async function reactCardAction(cardId: string, reaction: string): Promise<{ error?: string }> {
-  if (!isUuid(cardId) || !(REACTIONS as readonly string[]).includes(reaction)) return { error: "반응할 수 없어요." };
-  const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) return { error: "로그인이 필요해요." };
-  const { error } = await supabase.rpc("react_card", { p_card_id: cardId, p_reaction: reaction });
-  if (error) {
-    if (error.code === "P0001" || error.code === "P0002") return { error: error.message };
-    console.error("react_card failed:", error.code);
-    return { error: `저장하지 못했어요. ${GENERIC}` };
-  }
-  return {};
-}
-
 /** 좋아요가 가장 많은 카드 중 하나로 항목을 확정한다(요청을 만든 사람만, 규칙은 DB 함수가 확인). */
 export async function confirmItemAction(_prev: ItemActionState, form: FormData): Promise<ItemActionState> {
   const where = ids(form);
@@ -269,8 +252,8 @@ export async function confirmItemAction(_prev: ItemActionState, form: FormData):
   if (!where || typeof itemId !== "string" || typeof cardId !== "string" || !isUuid(itemId) || !isUuid(cardId)) return { error: "고를 수 없는 카드예요." };
 
   const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) redirect(`/login?next=${encodeURIComponent(where.here)}`);
+  const userId = await currentUserId(supabase);
+  if (!userId) redirect(`/login?next=${encodeURIComponent(where.here)}`);
 
   const { error } = await supabase.rpc("confirm_outing_item", { p_item_id: itemId, p_card_id: cardId });
   if (error) return itemError("confirm_outing_item", error, where.here, "정하지 못했어요.");
@@ -284,8 +267,8 @@ export async function cancelItemAction(_prev: ItemActionState, form: FormData): 
   if (!where) return { error: "요청을 찾을 수 없어요." };
 
   const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) redirect(`/login?next=${encodeURIComponent(where.here)}`);
+  const userId = await currentUserId(supabase);
+  if (!userId) redirect(`/login?next=${encodeURIComponent(where.here)}`);
 
   const { error } = await supabase.rpc("cancel_outing_item", { p_request_id: where.requestId });
   if (error) return itemError("cancel_outing_item", error, where.here, "취소하지 못했어요.");
@@ -299,8 +282,8 @@ export async function removeLastItemAction(_prev: ItemActionState, form: FormDat
   if (!where) return { error: "요청을 찾을 수 없어요." };
 
   const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) redirect(`/login?next=${encodeURIComponent(where.here)}`);
+  const userId = await currentUserId(supabase);
+  if (!userId) redirect(`/login?next=${encodeURIComponent(where.here)}`);
 
   const { error } = await supabase.rpc("remove_outing_item", { p_request_id: where.requestId });
   if (error) return itemError("remove_outing_item", error, where.here, "빼지 못했어요.");
