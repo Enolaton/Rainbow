@@ -4,8 +4,21 @@
 import { inKorea } from "./outings.ts";
 import { roundPoint } from "./regions.ts";
 
-export type ItemKind = "main" | "lunch" | "dinner" | "cafe" | "drink";
-export const ITEM_KINDS: readonly ItemKind[] = ["main", "lunch", "dinner", "cafe", "drink"];
+/** 일정 항목 종류. 첫 항목은 place(추천 장소), 나머지는 가게·시설 종류다(docs/ITEMS_DESIGN.md §2). DB 의 outing_items.kind 와 같아야 한다. */
+export type ItemKind = "place" | "restaurant" | "cafe" | "park" | "shopping" | "culture" | "drink" | "activity";
+export const ITEM_KINDS: readonly ItemKind[] = ["place", "restaurant", "cafe", "park", "shopping", "culture", "drink", "activity"];
+export const KIND_LABELS: Record<ItemKind, string> = {
+  place: "갈 곳",
+  restaurant: "식당",
+  cafe: "카페",
+  park: "공원",
+  shopping: "쇼핑",
+  culture: "문화",
+  drink: "술",
+  activity: "체험",
+};
+/** 지금 화면에서 직접 담을 수 있는 종류(카카오 음식점·카페 검색). 나머지 종류는 카드 추천 단계에서 연다. */
+export const ADDABLE_KINDS: readonly ItemKind[] = ["restaurant", "cafe", "drink"];
 export const MAX_ITEMS = 12;
 
 /** 카카오 장소 분류 코드: 음식점, 카페 */
@@ -64,7 +77,7 @@ export interface ItemInput {
 export type ItemsParse = { ok: true; value: ItemInput[] } | { ok: false; error: string };
 
 /**
- * 화면이 보낸 일정(JSON)을 검증한다. 주 장소(main)는 맨 앞 한 곳이고, 이름·좌표는 서버가 장소 목록에서 채우므로 mainFrom 으로 받는다.
+ * 화면이 보낸 일정(JSON)을 검증한다. 추천 장소(place)는 맨 앞 한 곳이고, 이름·좌표는 서버가 장소 목록에서 채우므로 mainFrom 으로 받는다.
  * 나머지는 검색 결과에서 고른 값이라 형식과 범위만 확인한다(DB 함수가 한 번 더 확인).
  */
 export function parseItems(
@@ -87,8 +100,8 @@ export function parseItems(
     if (!it || typeof it !== "object") return { ok: false, error: "코스를 읽지 못했어요." };
     const kind = it.kind as ItemKind;
     if (!ITEM_KINDS.includes(kind)) return { ok: false, error: "코스 종류가 올바르지 않아요." };
-    if ((kind === "main") !== (i === 0)) return { ok: false, error: "첫 곳은 추천 장소여야 하고, 나머지는 식당·카페예요." };
-    if (kind === "main") {
+    if ((kind === "place") !== (i === 0)) return { ok: false, error: "첫 곳은 추천 장소여야 하고, 나머지는 식당·카페예요." };
+    if (kind === "place") {
       const m = typeof it.place_id === "number" ? mainFrom(it.place_id) : null;
       if (!m) return { ok: false, error: "추천 장소를 찾을 수 없어요." };
       out.push({ kind, name: m.name, address: null, lat: m.lat, lng: m.lng, url: null });

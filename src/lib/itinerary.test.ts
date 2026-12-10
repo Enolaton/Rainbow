@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseItems, parseNearby, type ItemKind } from "./itinerary.ts";
+import { ADDABLE_KINDS, ITEM_KINDS, KIND_LABELS, parseItems, parseNearby, type ItemKind } from "./itinerary.ts";
 
 const main = (id: number) => (id === 5 ? { name: "성수", lat: 37.544, lng: 127.056 } : null);
-const kinds: ItemKind[] = ["lunch", "cafe"];
+const kinds: ItemKind[] = ["restaurant", "cafe"];
 
 test("주변 검색 응답: 이름·좌표가 맞는 것만, 도로명 주소를 먼저 쓴다", () => {
   const body = {
@@ -39,10 +39,10 @@ test("주변 검색 응답: 이름·좌표가 맞는 것만, 도로명 주소를
   assert.deepEqual(parseNearby(null), []);
 });
 
-const item = (over: object = {}) => ({ kind: "lunch", name: "식당", lat: 37.5, lng: 127.0, ...over });
+const item = (over: object = {}) => ({ kind: "restaurant", name: "식당", lat: 37.5, lng: 127.0, ...over });
 
 test("일정 검증: 주 장소는 서버 목록의 이름·좌표로 채운다", () => {
-  const r = parseItems(JSON.stringify([{ kind: "main", place_id: 5, name: "조작" }, item()]), main, kinds);
+  const r = parseItems(JSON.stringify([{ kind: "place", place_id: 5, name: "조작" }, item()]), main, kinds);
   assert.ok(r.ok);
   if (r.ok) {
     assert.equal(r.value[0].name, "성수");
@@ -56,16 +56,33 @@ test("일정 검증: 잘못된 입력을 거른다", () => {
   bad("not json");
   bad("[]");
   bad(JSON.stringify([item()])); // 첫 일정이 main 이 아님
-  bad(JSON.stringify([{ kind: "main", place_id: 99 }])); // 없는 장소
-  bad(JSON.stringify([{ kind: "main", place_id: 5 }, { kind: "main", place_id: 5 }])); // main 두 번
-  bad(JSON.stringify([{ kind: "main", place_id: 5 }, item({ kind: "dinner" })])); // 요청에 없는 끼니
-  bad(JSON.stringify([{ kind: "main", place_id: 5 }, item({ lat: 10 })])); // 한국 밖
-  bad(JSON.stringify([{ kind: "main", place_id: 5 }, item({ name: "" })]));
-  bad(JSON.stringify([{ kind: "main", place_id: 5 }, ...Array.from({ length: 12 }, () => item())])); // 13곳
+  bad(JSON.stringify([{ kind: "place", place_id: 99 }])); // 없는 장소
+  bad(JSON.stringify([{ kind: "place", place_id: 5 }, { kind: "place", place_id: 5 }])); // main 두 번
+  bad(JSON.stringify([{ kind: "place", place_id: 5 }, item({ kind: "drink" })])); // 허용 목록에 없는 종류
+  bad(JSON.stringify([{ kind: "place", place_id: 5 }, item({ lat: 10 })])); // 한국 밖
+  bad(JSON.stringify([{ kind: "place", place_id: 5 }, item({ name: "" })]));
+  bad(JSON.stringify([{ kind: "place", place_id: 5 }, ...Array.from({ length: 12 }, () => item())])); // 13곳
 });
 
 test("일정 검증: 카카오 주소가 아닌 링크는 버린다", () => {
-  const r = parseItems(JSON.stringify([{ kind: "main", place_id: 5 }, item({ url: "https://evil.example/" })]), main, kinds);
+  const r = parseItems(JSON.stringify([{ kind: "place", place_id: 5 }, item({ url: "https://evil.example/" })]), main, kinds);
   assert.ok(r.ok);
   if (r.ok) assert.equal(r.value[1].url, null);
+});
+
+test("항목 종류: 옛 값(main·lunch·dinner)은 거부하고 라벨이 모든 종류에 있다", () => {
+
+  assert.ok(!parseItems(JSON.stringify([{ kind: "main", place_id: 5 }]), main, kinds).ok);
+  assert.ok(!parseItems(JSON.stringify([{ kind: "place", place_id: 5 }, item({ kind: "lunch" })]), main, kinds).ok);
+  for (const k of ITEM_KINDS) assert.ok(KIND_LABELS[k], k);
+  assert.ok(ADDABLE_KINDS.every((k) => ITEM_KINDS.includes(k) && k !== "place"));
+});
+
+test("항목 종류는 DB 마이그레이션의 kind 제약과 같다", async () => {
+  const { readFileSync } = await import("node:fs");
+  const sql = readFileSync(new URL("../../supabase/migrations/20261209000200_outing_item_kinds.sql", import.meta.url), "utf8");
+  const m = sql.match(/check \(kind in \(([^)]*)\)\)/);
+  assert.ok(m);
+  const dbKinds = [...m[1].matchAll(/'([a-z]+)'/g)].map((x) => x[1]).sort();
+  assert.deepEqual(dbKinds, [...ITEM_KINDS].sort());
 });

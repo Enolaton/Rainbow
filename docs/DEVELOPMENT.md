@@ -51,14 +51,14 @@ npm run dev                         # http://localhost:3000
 - 공유 링크는 `get_shared_recommendation(id)` 로 추천 결과(`result`)만 공개한다.
 - 투표는 `cast_vote`, 다녀온 뒤 평가(좋았어요 1 / 별로예요 -1)는 `rate_outing(recommendation_id, rating)` 로만 쓴다. 평가는 참여자가, 일정이 확정된 요청에서, 나들이 날짜(서울 기준)가 된 뒤에만 할 수 있고 바꿀 수 있다. `votes` 의 직접 insert·update 권한은 거뒀다. 평가는 저장만 하고 추천 점수에는 아직 반영하지 않는다.
 - 마이그레이션은 파일명 순서대로 적용한다(`supabase db push`). 목록은 `supabase/migrations/` 를 본다. 흐름: 스키마·시드(`…init_schema`, `…seed_places`) → 수집 보존(`…snapshot_retention`) → 그룹·성향(`…group_purposes`, `…group_member_preferences`) → 장소 영역(`…place_areas`) → 나들이 요청(`…outing_requests`, `…travel_tolerance`, `…request_redesign`, `…outing_items`) → 계정 관리(`…account_management`) → 행사 보존·중복 처리(`…events_retention`, `…events_dedupe`) → DB 정리(`…db_cleanup`) → 평가 저장(`…outing_rating`) → 혼잡도 누적(`…congestion_hourly`) → 목적·예산 개편(`…purposes_and_budget_bands`) → 일정 시각(`…outing_times`) → 혼잡도 요약 함수(`…congestion_days`).
-- `places` 시드(121곳)는 `supabase/migrations/20261204000100_seed_places.sql` 이다. 출처는 citydata 페이지의 「서울시 주요 121장소 목록.xlsx」. 자치구·좌표는 목록에 없어 「영역.zip」으로 별도 마이그레이션에서 채운다.
+- `places` 시드(121곳)는 `supabase/migrations/20261204000100_seed_places.sql` 이다. 시드의 산 3곳(아차산·응봉산·청계산)은 `20261209000100_remove_mountain_places.sql` 이 뒤에서 삭제하므로 **운영은 118곳**이다. 출처는 citydata 페이지의 「서울시 주요 121장소 목록.xlsx」. 자치구·좌표는 목록에 없어 「영역.zip」으로 별도 마이그레이션에서 채운다.
 - 출발 지역 선택용 행정동 목록(`src/lib/data/dongs.json`, 약 3,560곳)은 `scripts/build-dongs.mjs` 가 만든다. 받는 파일(`ver20261001`)과 사용법은 스크립트 머리말에 있다. 경계 전체가 아니라 동마다 대표점(소수점 3자리)만 쓴다.
   - **출처 표시(CC BY 4.0, 공공누리 제1유형):** 본 데이터는 통계청 통계지리정보서비스(SGIS, https://sgis.kostat.go.kr)에서 공공누리 제1유형(출처표시)으로 개방한 행정동 경계를 vuski/admdongkor(https://github.com/vuski/admdongkor)가 가공해 CC BY 4.0(https://creativecommons.org/licenses/by/4.0/deed.ko)으로 배포한 것이며, 무지개는 여기서 동마다 대표 좌표만 추출해 사용했다. 같은 문구를 동네 선택 화면에도 둔다(`DONG_ATTRIBUTION`).
   - 원저장소는 일부 지역 경계가 실제와 다를 수 있고 경계가 중요한 용도는 이용자가 직접 확인하라고 안내한다. 우리는 경계가 아니라 대표점만 쓴다.
 
 ## 데이터 수집 (Edge Function)
 
-`supabase/functions/collect-citydata/` 가 `places` 의 121곳을 돌며 citydata 를 호출하고, 혼잡도·날씨·결제 필드만 파싱해 `snapshots` 에 저장한다. 30분마다 pg_cron 이 호출하고, 3일이 지난 행은 매일 삭제한다.
+`supabase/functions/collect-citydata/` 가 `places` 의 118곳을 돌며 citydata 를 호출하고, 혼잡도·날씨·결제 필드만 파싱해 `snapshots` 에 저장한다. 30분마다 pg_cron 이 호출하고, 3일이 지난 행은 매일 삭제한다.
 
 | 파일 | 역할 |
 | --- | --- |
@@ -190,7 +190,7 @@ supabase secrets set SEOUL_API_KEY=<키> COLLECTOR_SECRET=<임의의 긴 문자�
 
 | 작업 | 주기·시각 | 하는 일 | 등록 파일 |
 | --- | --- | --- | --- |
-| `collect-citydata` | 30분마다 | 121곳 실시간 데이터를 `snapshots` 에 저장 | `collector.sql` |
+| `collect-citydata` | 30분마다 | 118곳 실시간 데이터를 `snapshots` 에 저장 | `collector.sql` |
 | `purge-snapshots` | 04:00 | 3일 지난 스냅샷 삭제 | `collector.sql` |
 | `purge-congestion` | 04:05 | 366일 지난 혼잡도 요약(`congestion_hourly`) 삭제 | `collector.sql` |
 | `collect-events` | 03:30 | 서울시 문화행사 수집 | `events.sql` |
