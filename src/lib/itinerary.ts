@@ -1,7 +1,6 @@
 // 일정 만들기: 주변 식당·카페 검색 결과 해석과 확정할 일정의 검증. 순수 함수라 테스트할 수 있다.
 // 카카오 호출은 kakao-local.ts.
 
-import { inKorea } from "./outings.ts";
 import { roundPoint } from "./regions.ts";
 
 /** 일정 항목 종류. 첫 항목은 place(추천 장소), 나머지는 가게·시설 종류다(docs/ITEMS_DESIGN.md §2). DB 의 outing_items.kind 와 같아야 한다. */
@@ -83,39 +82,56 @@ export function parseNearby(body: unknown, limit = 15): Nearby[] {
   return out.slice(0, limit);
 }
 
-/** 일정에 새로 담을 항목(검색 결과에서 고른 값). 첫 장소(place)는 따로 확정하므로 여기에 오지 않는다. */
-export interface NewItem {
-  kind: ItemKind;
+/** 한 번에 보여 주는 카드 수(docs/ITEMS_DESIGN.md §7: 10장 묶음). */
+export const DECK_SIZE = 10;
+/** 처음에 서로 다른 분류로 보여 주는 카드 수(취향 탐색). */
+export const EXPLORE_COUNT = 3;
+/** 카드에 대한 반응. 좋아요만 표다. */
+export const REACTIONS = ["like", "dislike", "hold"] as const;
+export type Reaction = (typeof REACTIONS)[number];
+
+/** 카드 묶음에 넣는 카드(DB 의 item_cards 와 같은 모양). */
+export interface DeckCard {
   name: string;
   address: string | null;
   lat: number;
   lng: number;
   url: string | null;
+  label: string | null;
+  grp: string | null;
+  reason: string;
 }
-
-export type NewItemParse = { ok: true; value: NewItem } | { ok: false; error: string };
 
 /**
- * 화면이 보낸 새 항목(JSON)을 검증한다. 검색 결과에서 고른 값이라 형식과 범위만 확인한다(DB 함수가 한 번 더 확인).
- * 종류는 지금 담을 수 있는 것(allowedKinds)만 받는다.
+ * 가까운 순 후보에서 카드 묶음을 만든다. 처음 EXPLORE_COUNT 장은 서로 다른 큰 분류로 골라 취향을 탐색하고,
+ * 나머지는 가까운 순으로 채운다. 카드마다 보여 주는 이유 한 줄을 붙인다. 거리는 보여 주지 않는다(결정 2026-12-10).
  */
-export function parseNewItem(raw: unknown, allowedKinds: readonly ItemKind[] = ADDABLE_KINDS): NewItemParse {
-  if (typeof raw !== "string") return { ok: false, error: "담을 곳을 골라 주세요." };
-  let it: unknown;
-  try {
-    it = JSON.parse(raw);
-  } catch {
-    return { ok: false, error: "담을 곳을 읽지 못했어요." };
+export function pickDeck(nearby: Nearby[], baseName: string, size = DECK_SIZE): DeckCard[] {
+  const card = (n: Nearby, reason: string): DeckCard => ({
+    name: n.name,
+    address: n.address || null,
+    lat: n.lat,
+    lng: n.lng,
+    url: n.url,
+    label: n.kind_label || null,
+    grp: n.group || null,
+    reason,
+  });
+  const explore: Nearby[] = [];
+  const seenGroups = new Set<string>();
+  for (const n of nearby) {
+    if (explore.length >= EXPLORE_COUNT) break;
+    if (!n.group || seenGroups.has(n.group)) continue;
+    seenGroups.add(n.group);
+    explore.push(n);
   }
-  if (!it || typeof it !== "object" || Array.isArray(it)) return { ok: false, error: "담을 곳을 읽지 못했어요." };
-  const o = it as Record<string, unknown>;
-  const kind = o.kind as ItemKind;
-  if (!allowedKinds.includes(kind)) return { ok: false, error: "고를 수 없는 종류예요." };
-  const name = typeof o.name === "string" ? o.name.trim() : "";
-  const lat = Number(o.lat);
-  const lng = Number(o.lng);
-  if (name.length < 1 || name.length > 60 || !inKorea(lat, lng)) return { ok: false, error: "장소 정보가 올바르지 않아요." };
-  const address = typeof o.address === "string" && o.address.trim() ? o.address.trim().slice(0, 100) : null;
-  const url = typeof o.url === "string" && KAKAO_PLACE_URL.test(o.url) ? o.url : null;
-  return { ok: true, value: { kind, name, address, lat, lng, url } };
+  const used = new Set(explore);
+  const near = nearby.filter((n) => !used.has(n));
+  return [
+    ...explore.map((n) => card(n, "여러 종류를 보여 드리려고 골랐어요")),
+    ...near.map((n) => card(n, `${baseName}에서 가까운 순이에요`)),
+  ].slice(0, size);
 }
+
+/** 최소 기준: 좋아요가 투표자의 절반 이상이어야 기준을 넘긴다(1명 1표, 4명 2표, 8명 4표). */
+export const likesNeeded = (voters: number) => Math.ceil(voters / 2);

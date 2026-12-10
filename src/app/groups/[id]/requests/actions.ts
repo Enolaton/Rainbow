@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isUuid, parseConditionForm, parseRequestForm } from "@/lib/outings";
 import type { PublicMember } from "@/lib/groups";
-import { acceptsKind, KIND_CATEGORY, parseNewItem, type ItemKind, type Nearby } from "@/lib/itinerary";
+import { acceptsKind, ADDABLE_KINDS, KIND_CATEGORY, pickDeck, REACTIONS, type ItemKind } from "@/lib/itinerary";
 import { searchNearby, searchStations } from "@/lib/kakao-local";
 import type { Region } from "@/lib/regions";
 import { runRecommendation } from "@/lib/recommend-run";
@@ -165,31 +165,8 @@ export async function rateAction(recommendationId: string, rating: number, group
   redirect(here);
 }
 
-export type NearbyState = { items: Nearby[]; error?: string };
-
-/** 일정의 마지막 확정 항목 근처에서 담을 만한 곳을 찾는다. 기준 좌표는 서버가 DB 에서 읽고, 요청을 만든 사람만 쓸 수 있다. */
-export async function searchNearbyAction(requestId: string, kind: string): Promise<NearbyState> {
-  const category = KIND_CATEGORY[kind as ItemKind];
-  if (!isUuid(requestId) || !category) return { items: [], error: "검색할 수 없어요." };
-  const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) return { items: [], error: "로그인이 필요해요." };
-  const { data: request } = await supabase.from("outing_requests").select("id, created_by").eq("id", requestId).maybeSingle();
-  if (!request || request.created_by !== userData.user.id) return { items: [], error: "요청을 찾을 수 없어요." };
-  const { data: last } = await supabase
-    .from("outing_items")
-    .select("lat, lng")
-    .eq("request_id", requestId)
-    .eq("status", "confirmed")
-    .order("position", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (!last || last.lat === null || last.lng === null) return { items: [], error: "먼저 첫 장소를 확정해 주세요." };
-
-  const items = await searchNearby({ lat: last.lat, lng: last.lng }, category, (n) => acceptsKind(kind as ItemKind, n.group));
-  if (items === null) return { items: [], error: `검색하지 못했어요. ${GENERIC}` };
-  return { items };
-}
+/** 카드 묶음을 고를 후보 풀 크기(카카오에서 이만큼 모아 그중 10장을 고른다). */
+const SEARCH_POOL = 30;
 
 export interface ItemActionState {
   error?: string;
@@ -225,29 +202,94 @@ export async function confirmFirstPlaceAction(_prev: ItemActionState, form: Form
   redirect(where.here);
 }
 
-/** 확정된 일정의 끝에 항목 하나를 덧붙인다(요청을 만든 사람만). 값은 검색 결과에서 고른 것이고 DB 함수가 한 번 더 확인한다. */
-export async function addItemAction(_prev: ItemActionState, form: FormData): Promise<ItemActionState> {
+/**
+ * 항목을 열고 후보 카드 묶음을 만든다(요청을 만든 사람만). 직전 확정 항목 근처의 후보를 카카오에서 찾아
+ * 처음 3장은 서로 다른 분류로 섞고 10장까지 카드로 저장한다. 투표자 명단은 DB 함수가 이 시점의 참여자로 고정한다.
+ */
+export async function openItemAction(_prev: ItemActionState, form: FormData): Promise<ItemActionState> {
   const where = ids(form);
   if (!where) return { error: "요청을 찾을 수 없어요." };
-  const parsed = parseNewItem(form.get("item"));
-  if (!parsed.ok) return { error: parsed.error };
+  const kind = form.get("kind");
+  const category = typeof kind === "string" ? KIND_CATEGORY[kind as ItemKind] : undefined;
+  if (typeof kind !== "string" || !ADDABLE_KINDS.includes(kind as ItemKind) || !category) return { error: "고를 수 없는 종류예요." };
 
   const supabase = await createClient();
   const { data: userData } = await supabase.auth.getUser();
   if (!userData.user) redirect(`/login?next=${encodeURIComponent(where.here)}`);
 
-  const it = parsed.value;
-  const { error } = await supabase.rpc("add_outing_item", {
+  const { data: request } = await supabase.from("outing_requests").select("id, created_by, status").eq("id", where.requestId).maybeSingle();
+  if (!request || request.created_by !== userData.user.id) return { error: "요청을 찾을 수 없어요." };
+  const { data: last } = await supabase
+    .from("outing_items")
+    .select("name, lat, lng")
+    .eq("request_id", where.requestId)
+    .eq("status", "confirmed")
+    .order("position", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (!last || last.lat === null || last.lng === null) return { error: "먼저 첫 장소를 확정해 주세요." };
+
+  const found = await searchNearby({ lat: last.lat, lng: last.lng }, category, (n) => acceptsKind(kind as ItemKind, n.group), SEARCH_POOL);
+  if (found === null) return { error: `후보를 찾지 못했어요. ${GENERIC}` };
+  if (found.length === 0) return { error: "주변에서 후보를 찾지 못했어요. 다른 종류를 골라 주세요." };
+
+  const { error } = await supabase.rpc("open_outing_item", {
     p_request_id: where.requestId,
-    p_kind: it.kind,
-    p_name: it.name,
-    p_address: it.address,
-    p_lat: it.lat,
-    p_lng: it.lng,
-    p_url: it.url,
+    p_kind: kind,
+    p_cards: pickDeck(found, last.name ?? "앞 장소"),
   });
-  if (error) return itemError("add_outing_item", error, where.here, "담지 못했어요.");
-  revalidatePath(where.here); // 이동하지 않고 그 자리에서 새로 읽어 화면 위치를 유지한다
+  if (error) return itemError("open_outing_item", error, where.here, "항목을 열지 못했어요.");
+  revalidatePath(where.here);
+  return {};
+}
+
+/**
+ * 카드에 반응한다. 반응마다 화면을 새로 읽으면 느리므로 이 함수는 저장만 하고, 화면은 낙관적으로 먼저 바꾼다.
+ * 투표자인지·투표 중인지는 DB 함수가 확인한다.
+ */
+export async function reactCardAction(cardId: string, reaction: string): Promise<{ error?: string }> {
+  if (!isUuid(cardId) || !(REACTIONS as readonly string[]).includes(reaction)) return { error: "반응할 수 없어요." };
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) return { error: "로그인이 필요해요." };
+  const { error } = await supabase.rpc("react_card", { p_card_id: cardId, p_reaction: reaction });
+  if (error) {
+    if (error.code === "P0001" || error.code === "P0002") return { error: error.message };
+    console.error("react_card failed:", error.code);
+    return { error: `저장하지 못했어요. ${GENERIC}` };
+  }
+  return {};
+}
+
+/** 좋아요가 가장 많은 카드 중 하나로 항목을 확정한다(요청을 만든 사람만, 규칙은 DB 함수가 확인). */
+export async function confirmItemAction(_prev: ItemActionState, form: FormData): Promise<ItemActionState> {
+  const where = ids(form);
+  const itemId = form.get("item_id");
+  const cardId = form.get("card_id");
+  if (!where || typeof itemId !== "string" || typeof cardId !== "string" || !isUuid(itemId) || !isUuid(cardId)) return { error: "고를 수 없는 카드예요." };
+
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) redirect(`/login?next=${encodeURIComponent(where.here)}`);
+
+  const { error } = await supabase.rpc("confirm_outing_item", { p_item_id: itemId, p_card_id: cardId });
+  if (error) return itemError("confirm_outing_item", error, where.here, "정하지 못했어요.");
+  revalidatePath(where.here);
+  return {};
+}
+
+/** 투표 중인 항목을 취소한다(카드와 반응도 함께 지워진다). 요청을 만든 사람만. */
+export async function cancelItemAction(_prev: ItemActionState, form: FormData): Promise<ItemActionState> {
+  const where = ids(form);
+  if (!where) return { error: "요청을 찾을 수 없어요." };
+
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) redirect(`/login?next=${encodeURIComponent(where.here)}`);
+
+  const { error } = await supabase.rpc("cancel_outing_item", { p_request_id: where.requestId });
+  if (error) return itemError("cancel_outing_item", error, where.here, "취소하지 못했어요.");
+  revalidatePath(where.here);
   return {};
 }
 

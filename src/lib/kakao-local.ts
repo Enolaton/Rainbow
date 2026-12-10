@@ -47,6 +47,7 @@ export async function searchNearby(
   center: { lat: number; lng: number },
   category: NearbyCategory,
   accept: (n: Nearby) => boolean = () => true,
+  limit: number = SHOW,
 ): Promise<Nearby[] | null> {
   const key = process.env.KAKAO_REST_API_KEY?.trim();
   if (!key) {
@@ -56,7 +57,7 @@ export async function searchNearby(
   const found: Nearby[] = [];
   const seen = new Set<string>();
   try {
-    for (let page = 1; page <= MAX_PAGES && found.length < SHOW; page++) {
+    for (let page = 1; page <= MAX_PAGES && found.length < limit; page++) {
       const url = `${CATEGORY_URL}?category_group_code=${category}&x=${center.lng}&y=${center.lat}&radius=1000&sort=distance&size=15&page=${page}`;
       const res = await fetch(url, {
         headers: { Authorization: `KakaoAK ${key}` },
@@ -76,9 +77,9 @@ export async function searchNearby(
       }
       if ((body as { meta?: { is_end?: boolean } } | null)?.meta?.is_end !== false) break;
     }
-    return found.slice(0, SHOW);
+    return found.slice(0, limit);
   } catch (e) {
     console.error("kakao category failed:", e instanceof Error ? e.name : "error");
-    return found.length > 0 ? found.slice(0, SHOW) : null;
+    return found.length > 0 ? found.slice(0, limit) : null;
   }
 }
