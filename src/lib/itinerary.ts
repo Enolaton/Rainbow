@@ -135,3 +135,13 @@ export function pickDeck(nearby: Nearby[], baseName: string, size = DECK_SIZE): 
 
 /** 최소 기준: 좋아요가 투표자의 절반 이상이어야 기준을 넘긴다(1명 1표, 4명 2표, 8명 4표). */
 export const likesNeeded = (voters: number) => Math.ceil(voters / 2);
+
+/**
+ * react_card 의 오류를 화면용 문구로 바꾼다. P0001·P0002 는 DB 가 사용자용 문구로 던진 것이라 그대로 보여 주고,
+ * 그 밖의 오류는 내부 내용을 숨긴다. 28000 은 로그인이 풀린 경우다.
+ */
+export function reactErrorMessage(error: { code?: string; message?: string }): string {
+  if (error.code === "28000") return "로그인이 풀렸어요. 다시 로그인해 주세요.";
+  if ((error.code === "P0001" || error.code === "P0002") && error.message) return error.message;
+  return "저장하지 못했어요. 잠시 후 다시 시도해 주세요.";
+}

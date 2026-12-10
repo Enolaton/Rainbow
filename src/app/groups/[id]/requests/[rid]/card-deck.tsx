@@ -1,9 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
-import type { Reaction } from "@/lib/itinerary";
-import { reactCardAction } from "../actions";
+import { useMemo, useRef, useState } from "react";
+import { reactErrorMessage, type Reaction } from "@/lib/itinerary";
+import { createClient } from "@/lib/supabase/client";
 
 export interface DeckCardView {
   id: string;
@@ -23,40 +23,70 @@ const BUTTONS: { value: Reaction; label: string; cls: string }[] = [
 const REACTION_LABEL: Record<Reaction, string> = { like: "좋아요", dislike: "싫어요", hold: "보류" };
 
 /**
- * 카드를 한 장씩 보여 주고 좋아요/싫어요/보류를 받는다. 반응은 바로 화면에 반영하고(낙관적) 서버에는 조용히 저장한다.
- * 안 누른 카드를 먼저, 보류한 카드는 마지막에 다시 보여 준다. 모든 카드에 반응하면 화면을 새로 읽어 좋아요 수를 보여 준다.
+ * 카드를 한 장씩 보여 주고 좋아요/싫어요/보류를 받는다. 반응은 바로 화면에 반영하고(낙관적) DB 함수(react_card)를
+ * 브라우저에서 직접 불러 저장한다(서버를 거치면 요청이 한 줄로 서서 느리다). 권한은 DB 함수가 로그인한 사용자 기준으로 확인한다.
+ * - 다른 카드의 저장은 동시에 보내고, 같은 카드를 바꿔 누르면 누른 순서대로 한 줄로 보낸다(순서가 뒤바뀌지 않게).
+ * - 저장이 모두 끝나고 모든 카드에 반응했으면 화면을 새로 읽어 좋아요 수를 보여 준다.
+ * 안 누른 카드를 먼저, 보류한 카드는 마지막에 다시 보여 준다.
  */
 export function CardDeck({ cards, initial }: { cards: DeckCardView[]; initial: Record<string, Reaction> }) {
   const router = useRouter();
+  const supabase = useMemo(() => createClient(), []);
   const [reactions, setReactions] = useState<Record<string, Reaction>>(initial);
   const [error, setError] = useState("");
   const [reviewing, setReviewing] = useState(false);
-  const [, startTransition] = useTransition();
+  const latest = useRef<Record<string, Reaction>>(initial); // 화면의 최신 반응(저장 대기 중인 것 포함)
+  const saved = useRef<Record<string, Reaction>>({ ...initial }); // DB 에 저장된 것이 확인된 반응
+  const lines = useRef(new Map<string, Promise<void>>()); // 카드별 저장 줄
+  const versions = useRef(new Map<string, number>()); // 카드별 마지막 누른 번호
+  const inflight = useRef(0);
 
   const unreacted = cards.filter((c) => !reactions[c.id]);
   const holds = cards.filter((c) => reactions[c.id] === "hold");
   const current = unreacted[0] ?? (reviewing ? holds[0] : undefined);
   const done = cards.length - unreacted.length;
 
+  function show(next: Record<string, Reaction>) {
+    latest.current = next;
+    setReactions(next);
+  }
+
   function react(card: DeckCardView, value: Reaction) {
-    const before = reactions[card.id];
     setError("");
-    setReactions((r) => ({ ...r, [card.id]: value }));
-    startTransition(async () => {
-      const res = await reactCardAction(card.id, value);
-      if (res.error) {
-        setReactions((r) => {
-          const next = { ...r };
-          if (before) next[card.id] = before;
-          else delete next[card.id];
-          return next;
-        });
-        setError(res.error);
+    const mine = (versions.current.get(card.id) ?? 0) + 1;
+    versions.current.set(card.id, mine);
+    show({ ...latest.current, [card.id]: value });
+    inflight.current += 1;
+
+    const save = async () => {
+      let message = "";
+      try {
+        const { error: err } = await supabase.rpc("react_card", { p_card_id: card.id, p_reaction: value });
+        if (err) message = reactErrorMessage(err);
+      } catch {
+        message = reactErrorMessage({});
+      }
+      if (!message) {
+        saved.current = { ...saved.current, [card.id]: value };
         return;
       }
-      // 마지막 카드까지 눌렀으면 서버 화면을 새로 읽어 좋아요 수와 정하기 버튼을 보여 준다.
-      if (unreacted.length - (before ? 0 : 1) === 0) router.refresh();
+      // 더 새로 누른 반응이 있으면 그쪽 결과가 화면을 정한다. 없을 때만 저장된 반응으로 되돌린다.
+      if (versions.current.get(card.id) === mine) {
+        const next = { ...latest.current };
+        const before = saved.current[card.id];
+        if (before) next[card.id] = before;
+        else delete next[card.id];
+        show(next);
+      }
+      setError(message);
+    };
+
+    const job = (lines.current.get(card.id) ?? Promise.resolve()).then(save).finally(() => {
+      inflight.current -= 1;
+      // 저장이 모두 끝났고 모든 카드에 반응했으면 서버 화면을 새로 읽어 좋아요 수와 정하기 버튼을 보여 준다.
+      if (inflight.current === 0 && cards.every((c) => latest.current[c.id])) router.refresh();
     });
+    lines.current.set(card.id, job);
   }
 
   return (

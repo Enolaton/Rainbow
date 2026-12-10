@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptsKind, ADDABLE_KINDS, ITEM_KINDS, KIND_CATEGORY, KIND_LABELS, NEARBY_CATEGORIES, parseCategory, parseNearby, pickDeck, likesNeeded, DECK_SIZE, REACTIONS, type Nearby } from "./itinerary.ts";
+import { acceptsKind, ADDABLE_KINDS, ITEM_KINDS, KIND_CATEGORY, KIND_LABELS, NEARBY_CATEGORIES, parseCategory, parseNearby, pickDeck, likesNeeded, reactErrorMessage, DECK_SIZE, REACTIONS, type Nearby } from "./itinerary.ts";
 
 test("주변 검색 응답: 이름·좌표가 맞는 것만, 도로명 주소를 먼저 쓴다", () => {
   const body = {
@@ -142,4 +142,20 @@ test("parseNearby: 카카오가 http 로 준 장소 링크를 https 로 바꿔 �
   assert.equal(parseNearby(doc("http://place.map.kakao.com/123"))[0].url, "https://place.map.kakao.com/123");
   assert.equal(parseNearby(doc("https://place.map.kakao.com/123"))[0].url, "https://place.map.kakao.com/123");
   assert.equal(parseNearby(doc("http://evil.example.com/123"))[0].url, null);
+});
+
+test("reactErrorMessage: DB 가 사용자용 문구로 던진 오류는 그대로 보여 준다", () => {
+  assert.equal(reactErrorMessage({ code: "P0001", message: "이미 정해졌거나 닫힌 항목이에요." }), "이미 정해졌거나 닫힌 항목이에요.");
+  assert.equal(reactErrorMessage({ code: "P0002", message: "반응할 수 있는 카드가 아닙니다." }), "반응할 수 있는 카드가 아닙니다.");
+});
+
+test("reactErrorMessage: 로그인이 풀린 경우는 다시 로그인을 안내한다", () => {
+  assert.match(reactErrorMessage({ code: "28000", message: "x" }), /다시 로그인/);
+});
+
+test("reactErrorMessage: 그 밖의 오류는 내부 내용을 숨긴다", () => {
+  const m = reactErrorMessage({ code: "42501", message: "permission denied for table item_reactions" });
+  assert.doesNotMatch(m, /permission|item_reactions/);
+  assert.match(m, /저장하지 못했어요/);
+  assert.match(reactErrorMessage({}), /저장하지 못했어요/);
 });

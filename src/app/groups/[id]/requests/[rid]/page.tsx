@@ -6,6 +6,7 @@ import { budgetLabel, isUuid, moodLabel, purposesLabel, todayKst } from "@/lib/o
 import { KIND_LABELS, likesNeeded, MAX_ITEMS, type ItemKind, type Reaction } from "@/lib/itinerary";
 import { PendingButton } from "@/components/pending-button";
 import { RecommendationCards, type RecommendationResult } from "@/components/recommendation-cards";
+import { currentUserId } from "@/lib/supabase/auth";
 import { createClient } from "@/lib/supabase/server";
 import { windowLabel } from "@/lib/time-window";
 import { toleranceLabel } from "@/lib/travel";
@@ -31,9 +32,8 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   const here = `/groups/${id}/requests/${rid}`;
 
   const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) redirect(`/login?next=${encodeURIComponent(here)}`);
-  const myId = userData.user.id;
+  const myId = await currentUserId(supabase);
+  if (!myId) redirect(`/login?next=${encodeURIComponent(here)}`);
 
   // 멤버가 아니면 RLS 때문에 행이 보이지 않는다.
   const { data: request } = await supabase
@@ -44,7 +44,21 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
     .maybeSingle();
   if (!request) notFound();
 
-  const [{ data: participants }, { data: memberData }, { data: myInput }] = await Promise.all([
+  // 요청을 읽은 뒤에는 서로 기다릴 필요 없는 조회를 한꺼번에 보낸다(DB 가 멀어서 왕복마다 시간이 든다).
+  // 카드·투표자·반응은 "이 요청에서 반응 중인 항목"으로 걸러 읽어서 항목 id 를 먼저 알 필요가 없다.
+  const collecting = request.status === "collecting";
+  const confirmed = request.status === "confirmed";
+  const [
+    { data: participants },
+    { data: memberData },
+    { data: myInput },
+    { data: rec },
+    { data: itemRows },
+    { data: openItem },
+    { data: cardRows },
+    { data: voterRows },
+    { data: reactionRows },
+  ] = await Promise.all([
     supabase.from("request_participants").select("user_id, submitted_at").eq("request_id", rid),
     supabase.rpc("group_members_public", { p_group_id: id }),
     // 출발 지역은 본인 행만 읽을 수 있다(RLS).
@@ -54,31 +68,17 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
       .eq("request_id", rid)
       .eq("user_id", myId)
       .maybeSingle(),
-  ]);
-
-  const names = new Map(((memberData ?? []) as PublicMember[]).map((m) => [m.user_id, m.nickname]));
-  const rows = participants ?? [];
-  const done = rows.filter((p) => p.submitted_at).length;
-  const iAmParticipant = rows.some((p) => p.user_id === myId);
-  const collecting = request.status === "collecting";
-
-  // 그룹원이면 추천 결과를 읽을 수 있다(RLS). 가장 최근 것이 현재 추천이다.
-  const { data: rec } =
-    request.status === "collecting"
-      ? { data: null }
-      : await supabase
+    // 그룹원이면 추천 결과를 읽을 수 있다(RLS). 가장 최근 것이 현재 추천이다.
+    collecting
+      ? Promise.resolve({ data: null })
+      : supabase
           .from("recommendations")
           .select("id, result")
           .eq("request_id", rid)
           .order("created_at", { ascending: false })
           .limit(1)
-          .maybeSingle();
-  const allDone = rows.length > 0 && done === rows.length;
-  const recResult = rec?.result as RecommendationResult | undefined;
-
-  const [{ data: voteRows }, { data: itemRows }, { data: openItem }] = await Promise.all([
-    rec ? supabase.from("votes").select("user_id, choice, rating").eq("recommendation_id", rec.id) : Promise.resolve({ data: [] }),
-    request.status === "confirmed"
+          .maybeSingle(),
+    confirmed
       ? supabase
           .from("outing_items")
           .select("position, kind, place_id, name, address, url")
@@ -87,25 +87,52 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
           .order("position")
       : Promise.resolve({ data: [] }),
     // 카드에 반응하는 중인 항목(있으면 하나뿐이다)
-    request.status === "confirmed"
+    confirmed
       ? supabase.from("outing_items").select("id, kind").eq("request_id", rid).eq("status", "reacting").maybeSingle()
       : Promise.resolve({ data: null }),
+    confirmed
+      ? supabase
+          .from("item_cards")
+          .select("id, name, address, url, label, reason, outing_items!inner(request_id, status)")
+          .eq("outing_items.request_id", rid)
+          .eq("outing_items.status", "reacting")
+          .order("ord")
+      : Promise.resolve({ data: [] }),
+    confirmed
+      ? supabase
+          .from("item_voters")
+          .select("user_id, reacted, outing_items!inner(request_id, status)")
+          .eq("outing_items.request_id", rid)
+          .eq("outing_items.status", "reacting")
+      : Promise.resolve({ data: [] }),
+    // 반응은 본인 행만 읽을 수 있다(RLS).
+    confirmed
+      ? supabase
+          .from("item_reactions")
+          .select("card_id, reaction, item_cards!inner(outing_items!inner(request_id, status))")
+          .eq("item_cards.outing_items.request_id", rid)
+          .eq("item_cards.outing_items.status", "reacting")
+      : Promise.resolve({ data: [] }),
   ]);
-  const [cardRes, voterRes, mineRes, tallyRes] = openItem
-    ? await Promise.all([
-        supabase.from("item_cards").select("id, name, address, url, label, reason").eq("item_id", openItem.id).order("ord"),
-        supabase.from("item_voters").select("user_id, reacted").eq("item_id", openItem.id),
-        // 반응은 본인 행만 읽을 수 있다(RLS). 이 항목의 카드만 추린다.
-        supabase.from("item_reactions").select("card_id, reaction"),
-        supabase.rpc("item_tally", { p_item_id: openItem.id }),
-      ])
-    : [null, null, null, null];
-  const deckCards = cardRes?.data ?? [];
-  const deckVoters = voterRes?.data ?? [];
+
+  const names = new Map(((memberData ?? []) as PublicMember[]).map((m) => [m.user_id, m.nickname]));
+  const rows = participants ?? [];
+  const done = rows.filter((p) => p.submitted_at).length;
+  const iAmParticipant = rows.some((p) => p.user_id === myId);
+  const allDone = rows.length > 0 && done === rows.length;
+  const recResult = rec?.result as RecommendationResult | undefined;
+
+  // 추천 id·항목 id 를 알아야 읽을 수 있는 것만 두 번째로 함께 읽는다.
+  const [{ data: voteRows }, { data: tallyData }] = await Promise.all([
+    rec ? supabase.from("votes").select("user_id, choice, rating").eq("recommendation_id", rec.id) : Promise.resolve({ data: [] }),
+    openItem ? supabase.rpc("item_tally", { p_item_id: openItem.id }) : Promise.resolve({ data: null }),
+  ]);
+  const deckCards = cardRows ?? [];
+  const deckVoters = voterRows ?? [];
   const cardIds = new Set(deckCards.map((c) => c.id));
   const myReactions: Record<string, Reaction> = {};
-  for (const r of mineRes?.data ?? []) if (cardIds.has(r.card_id)) myReactions[r.card_id] = r.reaction as Reaction;
-  const tally = (tallyRes?.data ?? null) as { mine_done: boolean; cards: { id: string; likes: number }[] | null } | null;
+  for (const r of reactionRows ?? []) if (cardIds.has(r.card_id)) myReactions[r.card_id] = r.reaction as Reaction;
+  const tally = (tallyData ?? null) as { mine_done: boolean; cards: { id: string; likes: number }[] | null } | null;
   const likesOf = new Map((tally?.cards ?? []).map((c) => [c.id, c.likes]));
   const maxLikes = Math.max(0, ...likesOf.values());
   const amVoter = deckVoters.some((v) => v.user_id === myId);
@@ -132,7 +159,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
   return (
     <>
-      <RequestLive requestId={rid} />
+      <RequestLive requestId={rid} myId={myId} />
       <div className="text-center">
         <h1 className="text-2xl font-bold tracking-tight">{request.target_date}</h1>
         <p className="mt-1 text-sm text-zinc-500">
