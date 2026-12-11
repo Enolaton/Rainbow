@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { signOut } from "@/app/login/actions";
 import { createClient } from "@/lib/supabase/server";
 
-const primaryButton = "rounded-lg bg-zinc-900 px-5 py-3 font-semibold text-white dark:bg-white dark:text-zinc-900";
+const primaryButton = "rounded-lg btn-primary px-5 py-3 font-semibold";
 const secondaryButton = "rounded-lg border border-zinc-300 px-5 py-3 font-semibold dark:border-zinc-700";
 
 // 로그인 상태는 요청 시점에 쿠키를 읽어야 하므로 정적 셸 밖(Suspense)에서 스트리밍한다.

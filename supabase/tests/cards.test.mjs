@@ -18,7 +18,7 @@ insert into auth.users (id) values ('${U}'),('${V}'),('${W}'),('${X}');
 insert into public.profiles (id, nickname, birth_year, consent_at) values ('${U}','u',1990,now()),('${V}','v',1990,now()),('${W}','w',1990,now()),('${X}','x',1990,now());
 insert into public.groups (id, name, type, owner_id) values ('${G}','g','friends','${U}');
 insert into public.group_members (group_id, user_id) values ('${G}','${U}'),('${G}','${V}'),('${G}','${W}'),('${G}','${X}');
-insert into public.outing_requests (id, group_id, created_by, target_date, budget_band, purposes, meals, status) values ('${R}','${G}','${U}', current_date, 3, '{}', '{lunch,dinner,cafe,drink}', 'confirmed');
+insert into public.outing_requests (id, group_id, created_by, target_date, budget_band, purposes, status) values ('${R}','${G}','${U}', current_date, 3, '{}', 'confirmed');
 insert into public.request_participants (request_id, user_id) values ('${R}','${U}'),('${R}','${V}'),('${R}','${W}');
 insert into public.outing_items (request_id, position, kind, name, lat, lng, status) values ('${R}',1,'place','첫장소',37.5,127.0,'confirmed');
 set session_replication_role = origin;`);
@@ -131,11 +131,13 @@ for (let p = 3; p <= 12; p++) await db.exec(`insert into public.outing_items (re
 await db.exec(`set session_replication_role = origin;`);
 await fails("13번째 항목", open("cafe", 3), "12곳까지");
 
-// 정리 마이그레이션(20261210000500): 옛 함수는 없어졌고, meals 없이 일정을 만든다
+// 정리 마이그레이션(20261210000500·600): 옛 함수와 meals 가 없어졌고, meals 없이 일정을 만든다
 await fails("confirm_outing 은 지워졌다", `select public.confirm_outing('${R}', '[]'::jsonb)`, "does not exist");
 await fails("add_outing_item 은 지워졌다", `select public.add_outing_item('${R}','cafe','x',null,37.5,127.0,null)`, "does not exist");
 await as(U);
 const newReq = (await q(`select public.create_outing_request('${G}', current_date + 1, 3, '{}'::text[], array['${U}']::uuid[]) as id`))[0].id;
-ok((await q(`select meals from public.outing_requests where id = '${newReq}'`))[0].meals === null, "meals 없이 일정을 만든다(meals 는 비어 있다)");
+ok(newReq != null, "meals 없이 일정을 만든다");
+await fails("옛 meals 인자 함수는 지워졌다", `select public.create_outing_request('${G}', current_date + 1, 3, '{}'::text[], '{lunch}'::text[], array['${U}']::uuid[])`, "does not exist");
+ok((await q("select count(*)::int c from information_schema.columns where table_name = 'outing_requests' and column_name = 'meals'"))[0].c === 0, "outing_requests.meals 컬럼이 없다");
 console.log(bad === 0 ? "\n모두 통과" : `\n실패 ${bad}건`);
 process.exit(bad === 0 ? 0 : 1);

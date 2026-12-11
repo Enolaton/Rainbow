@@ -46,7 +46,7 @@ export default function GroupsPage() {
       </Suspense>
       <Link
         href="/groups/new"
-        className="rounded-lg bg-zinc-900 px-5 py-3 font-semibold text-white dark:bg-white dark:text-zinc-900"
+        className="rounded-lg btn-primary px-5 py-3 font-semibold"
       >
         새 그룹 만들기
       </Link>

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 import { reactErrorMessage, type Reaction } from "@/lib/itinerary";
 import { createClient } from "@/lib/supabase/client";
+import { CategoryLabel } from "@/components/category-label";
 
 export interface DeckCardView {
   id: string;
@@ -15,7 +16,7 @@ export interface DeckCardView {
 }
 
 const BUTTONS: { value: Reaction; label: string; cls: string }[] = [
-  { value: "like", label: "좋아요", cls: "border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-900" },
+  { value: "like", label: "좋아요", cls: "react-like" },
   { value: "dislike", label: "싫어요", cls: "border-zinc-300 dark:border-zinc-700" },
   { value: "hold", label: "보류", cls: "border-zinc-300 dark:border-zinc-700" },
 ];
@@ -103,9 +104,8 @@ export function CardDeck({ cards, initial }: { cards: DeckCardView[]; initial: R
         <div className="rounded-lg border border-zinc-300 px-4 py-4 dark:border-zinc-700">
           <p className="text-xs text-zinc-500">{reviewing && reactions[current.id] === "hold" ? "보류했던 카드" : `${done + 1}번째 카드`}</p>
           <p className="mt-1 text-lg font-medium">{current.name}</p>
-          {current.label && <p className="text-sm text-zinc-500">{current.label}</p>}
+          <CategoryLabel label={current.label} />
           {current.address && <p className="text-xs text-zinc-500">{current.address}</p>}
-          {current.reason && <p className="mt-2 text-sm">{current.reason}</p>}
           {current.url && (
             <a href={current.url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-xs underline">
               카카오맵에서 보기

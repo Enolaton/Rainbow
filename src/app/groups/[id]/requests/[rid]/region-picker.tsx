@@ -6,7 +6,7 @@ import type { Region } from "@/lib/regions";
 import { searchStationsAction } from "../actions";
 
 const field = "w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 dark:border-zinc-700";
-const tabOn = "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900";
+const tabOn = "btn-primary";
 const tabOff = "text-zinc-600 dark:text-zinc-400";
 
 /** 출발 지역 고르기. 기본은 지하철역 검색이고, '동네로 찾기'에서는 시·도 → 시·군·구 → 행정동을 차례로 고른다. */

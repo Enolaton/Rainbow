@@ -93,7 +93,7 @@ export function OnboardingForm({
           <legend className={label}>{name === "likes" ? "좋아하는 것 (선택)" : "피하고 싶은 것 (선택)"}</legend>
           <div className="flex flex-wrap gap-2">
             {INTERESTS.map((i) => (
-              <label key={i} className="cursor-pointer rounded-full border border-zinc-300 px-3 py-1 text-sm has-[:checked]:bg-zinc-900 has-[:checked]:text-white dark:border-zinc-700 dark:has-[:checked]:bg-white dark:has-[:checked]:text-zinc-900">
+              <label key={i} className="cursor-pointer rounded-full border border-zinc-300 px-3 py-1 text-sm has-[:checked]:bg-(--primary) has-[:checked]:text-(--on-primary) dark:border-zinc-700">
                 <input type="checkbox" name={name} value={i} defaultChecked={arr(name).includes(i)} className="sr-only" />
                 {i}
               </label>
@@ -116,7 +116,7 @@ export function OnboardingForm({
       )}
 
       {err("form")}
-      <button type="submit" disabled={pending} className="rounded-lg bg-zinc-900 px-4 py-3 font-semibold text-white disabled:opacity-60 dark:bg-white dark:text-zinc-900">
+      <button type="submit" disabled={pending} className="rounded-lg btn-primary px-4 py-3 font-semibold">
         {pending ? "저장 중…" : edit ? "저장하기" : "시작하기"}
       </button>
     </form>

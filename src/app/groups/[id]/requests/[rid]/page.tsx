@@ -217,7 +217,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {openItem && (
         <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">
+          <h2 className="sr-only">
             {closedItem ? "투표 결과" : "함께 고르기"} · {KIND_LABELS[openItem.kind as ItemKind] ?? ""}
           </h2>
           {closedItem ? (
@@ -231,12 +231,12 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
                     ? `좋아요가 기준(${needed}표)에 못 미쳤어요.`
                     : ""}
             </p>
-          ) : openItem.deadline_at ? (
-            <div className="mb-2">
-              <DeadlineCountdown itemId={openItem.id} deadlineAt={openItem.deadline_at} />
-            </div>
           ) : (
-            <p className="mb-2 text-xs text-zinc-500">마감 없이 진행해요. 모두 반응하면 닫히고, 만든 사람이 바로 정할 수도 있어요.</p>
+            openItem.deadline_at && (
+              <div className="mb-2">
+                <DeadlineCountdown itemId={openItem.id} deadlineAt={openItem.deadline_at} />
+              </div>
+            )
           )}
           {!closedItem &&
             (amVoter ? (
@@ -425,7 +425,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
               <form key={value} action={rateAction.bind(null, rec.id, value, id, rid)}>
                 <PendingButton
                   pendingText="저장하는 중…"
-                  className={`rounded-md border px-3 py-1.5 text-sm ${myRating === value ? "border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-900" : "border-zinc-300 dark:border-zinc-700"}`}
+                  className={`rounded-md border px-3 py-1.5 text-sm ${myRating === value ? "border-(--primary) btn-primary" : "border-zinc-300 dark:border-zinc-700"}`}
                 >
                   {label}
                   {myRating === value ? " ✓" : ""}

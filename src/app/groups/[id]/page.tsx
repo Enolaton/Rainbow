@@ -72,7 +72,7 @@ async function GroupDetail({ params }: { params: PageProps<"/groups/[id]">["para
         <h2 className="mb-2 text-sm font-medium">일정</h2>
         <Link
           href={`/groups/${id}/requests/new`}
-          className="mb-3 block rounded-lg bg-zinc-900 px-4 py-3 text-center font-semibold text-white dark:bg-white dark:text-zinc-900"
+          className="mb-3 block rounded-lg btn-primary px-4 py-3 text-center font-semibold"
         >
           새 일정 만들기
         </Link>
