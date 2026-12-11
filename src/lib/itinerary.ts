@@ -161,8 +161,8 @@ const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
 /**
  * 만든 사람이 고를 수 있는 마감 시간의 상한(시간). 0 이면 마감을 두지 않는다.
- * - 일정이 미래 날짜면 시작 시각(없으면 그 날 0시, 서울 시각)까지 남은 시간이 상한이고 24시간을 넘지 않는다.
- * - 일정이 오늘(이전)이면 우선 상한을 두지 않는다(MVP 에서 추가). 시작 시각이 있고 3시간 미만 남았으면 마감을 두지 않는다.
+ * - 마감은 일정 시작 1시간 전보다 늦을 수 없다. 상한 = 시작(없으면 그 날 0시, 서울 시각)까지 남은 시간(내림) − 1시간, 24시간을 넘지 않는다.
+ * - 오늘 일정인데 시작 시각이 없으면 시작을 알 수 없어 상한을 두지 않는다(24시간).
  * - 시작까지 3시간 미만이면 마감을 두지 않고 만든 사람이 바로 정한다.
  */
 export function deadlineLimit(targetDate: string, startHour: number | null, now: Date = new Date()): number {
@@ -171,12 +171,9 @@ export function deadlineLimit(targetDate: string, startHour: number | null, now:
   const startMs = Date.parse(`${targetDate}T${String(hour).padStart(2, "0")}:00:00+09:00`);
   if (!Number.isFinite(startMs)) return 0;
   const hoursLeft = (startMs - now.getTime()) / 3_600_000;
-  if (targetDate <= today) {
-    if (startHour !== null && hoursLeft < MIN_HOURS_FOR_DEADLINE) return 0;
-    return MAX_DEADLINE_HOURS;
-  }
+  if (targetDate <= today && startHour === null) return MAX_DEADLINE_HOURS;
   if (hoursLeft < MIN_HOURS_FOR_DEADLINE) return 0;
-  return Math.min(MAX_DEADLINE_HOURS, Math.floor(hoursLeft));
+  return Math.min(MAX_DEADLINE_HOURS, Math.floor(hoursLeft) - 1);
 }
 
 /**
