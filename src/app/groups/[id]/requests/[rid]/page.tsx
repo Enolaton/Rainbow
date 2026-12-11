@@ -189,7 +189,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {request.status === "confirmed" && items.length > 0 && (
         <section className="w-full text-left">
-          <h2 className="sr-only">확정된 코스</h2>
+          <h2 className="mb-2 text-sm font-medium">확정된 코스</h2>
           <ol className="flex flex-col gap-2">
             {items.map((it) => (
               <li key={it.position} className="rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700">
@@ -217,7 +217,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {openItem && (
         <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">
+          <h2 className="sr-only">
             {closedItem ? "투표 결과" : "함께 고르기"} · {KIND_LABELS[openItem.kind as ItemKind] ?? ""}
           </h2>
           {closedItem ? (
