@@ -18,7 +18,7 @@ export function JoinForm({ code, savedLikes, savedDislikes }: { code: string; sa
       <button
         type="submit"
         disabled={pending}
-        className="rounded-lg bg-zinc-900 px-4 py-3 font-semibold text-white disabled:opacity-60 dark:bg-white dark:text-zinc-900"
+        className="rounded-lg btn-primary px-4 py-3 font-semibold"
       >
         {pending ? "참여하는 중…" : "그룹에 참여하기"}
       </button>

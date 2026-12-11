@@ -77,3 +77,89 @@ label[class*="cursor-pointer"]:has(:focus-visible) {
     transform: none;
   }
 }
+
+/* ── 디자인 토큰: 기본은 회색, 색은 분류 칩과 반응 버튼에만 쓴다(2026-12-10 결정). ───────────────── */
+:root {
+  --primary: #2c2c2a;
+  --primary-hover: #444441;
+  --primary-press: #171717;
+  --primary-busy: #b4b2a9;
+  --on-primary: #ffffff;
+  --on-primary-busy: #2c2c2a;
+  --like-bg: #e1f5ee;
+  --like-fg: #085041;
+  --like-border: #5dcaa5;
+  --like-bg-hover: #9fe1cb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --primary: #ededed;
+    --primary-hover: #d3d1c7;
+    --primary-press: #b4b2a9;
+    --primary-busy: #5f5e5a;
+    --on-primary: #171717;
+    --on-primary-busy: #ededed;
+    --like-bg: #085041;
+    --like-fg: #e1f5ee;
+    --like-border: #0f6e56;
+    --like-bg-hover: #0f6e56;
+  }
+}
+
+/* 으뜸 버튼: 눌림(색이 진해짐)과 처리 중(옅은 색 + 글자 변경)을 색으로 보여 준다. 처리 중에는 글자도 바뀌므로 색만으로 전달하지 않는다. */
+.btn-primary {
+  background-color: var(--primary);
+  color: var(--on-primary);
+}
+button.btn-primary:not(:disabled):hover,
+a.btn-primary:hover {
+  opacity: 1;
+  background-color: var(--primary-hover);
+}
+button.btn-primary:not(:disabled):active,
+a.btn-primary:active {
+  background-color: var(--primary-press);
+}
+button.btn-primary:disabled,
+button.btn-primary[aria-busy="true"] {
+  opacity: 1 !important;
+  background-color: var(--primary-busy);
+  color: var(--on-primary-busy);
+}
+
+/* 좋아요 버튼 */
+.react-like {
+  background-color: var(--like-bg);
+  color: var(--like-fg);
+  border-color: var(--like-border);
+}
+button.react-like:not(:disabled):hover {
+  opacity: 1;
+  background-color: var(--like-bg-hover);
+}
+
+/* 분류 칩: 밝은 화면은 50 배경 + 800 글자, 어두운 화면은 800 배경 + 100 글자. */
+.cat {
+  border-radius: 6px;
+  padding: 1px 8px;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.cat-coral { background: #faece7; color: #712b13; }
+.cat-blue { background: #e6f1fb; color: #0c447c; }
+.cat-purple { background: #eeedfe; color: #3c3489; }
+.cat-amber { background: #faeeda; color: #633806; }
+.cat-pink { background: #fbeaf0; color: #72243e; }
+.cat-green { background: #eaf3de; color: #27500a; }
+.cat-teal { background: #e1f5ee; color: #085041; }
+.cat-gray { background: #f1efe8; color: #444441; }
+@media (prefers-color-scheme: dark) {
+  .cat-coral { background: #712b13; color: #faece7; }
+  .cat-blue { background: #0c447c; color: #e6f1fb; }
+  .cat-purple { background: #3c3489; color: #eeedfe; }
+  .cat-amber { background: #633806; color: #faeeda; }
+  .cat-pink { background: #72243e; color: #fbeaf0; }
+  .cat-green { background: #27500a; color: #eaf3de; }
+  .cat-teal { background: #085041; color: #e1f5ee; }
+  .cat-gray { background: #444441; color: #f1efe8; }
+}

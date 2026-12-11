@@ -10,7 +10,7 @@ const initial: RequestFormState = { errors: {}, values: {} };
 const range = (from: number, to: number) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
 const field = "w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 dark:border-zinc-700";
 const chip =
-  "cursor-pointer rounded-lg border border-zinc-300 px-3 py-3 text-center text-sm has-[:checked]:border-zinc-900 has-[:checked]:bg-zinc-900 has-[:checked]:text-white dark:border-zinc-700 dark:has-[:checked]:border-white dark:has-[:checked]:bg-white dark:has-[:checked]:text-zinc-900";
+  "cursor-pointer rounded-lg border border-zinc-300 px-3 py-3 text-center text-sm has-[:checked]:border-(--primary) has-[:checked]:bg-(--primary) has-[:checked]:text-(--on-primary) dark:border-zinc-700";
 
 export function RequestForm({
   groupId,
@@ -162,7 +162,7 @@ export function RequestForm({
       <button
         type="submit"
         disabled={pending}
-        className="rounded-lg bg-zinc-900 px-4 py-3 font-semibold text-white disabled:opacity-60 dark:bg-white dark:text-zinc-900"
+        className="rounded-lg btn-primary px-4 py-3 font-semibold"
       >
         {pending ? "만드는 중…" : "일정 만들기"}
       </button>

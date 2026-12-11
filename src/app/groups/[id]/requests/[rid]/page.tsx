@@ -425,7 +425,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
               <form key={value} action={rateAction.bind(null, rec.id, value, id, rid)}>
                 <PendingButton
                   pendingText="저장하는 중…"
-                  className={`rounded-md border px-3 py-1.5 text-sm ${myRating === value ? "border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-900" : "border-zinc-300 dark:border-zinc-700"}`}
+                  className={`rounded-md border px-3 py-1.5 text-sm ${myRating === value ? "border-(--primary) btn-primary" : "border-zinc-300 dark:border-zinc-700"}`}
                 >
                   {label}
                   {myRating === value ? " ✓" : ""}

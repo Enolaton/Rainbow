@@ -12,7 +12,7 @@ export function ResetForm() {
       <input name="password" type="password" autoComplete="new-password" placeholder="새 비밀번호 (8자 이상, 영문+숫자)" required className={input} />
       <input name="password_confirm" type="password" autoComplete="new-password" placeholder="새 비밀번호 확인" required className={input} />
       {state.error && <p role="alert" className="text-sm text-red-600">{state.error}</p>}
-      <button type="submit" disabled={pending} className="w-full rounded-lg bg-zinc-900 px-4 py-3 font-semibold text-white disabled:opacity-60 dark:bg-white dark:text-zinc-900">
+      <button type="submit" disabled={pending} className="w-full rounded-lg btn-primary px-4 py-3 font-semibold">
         {pending ? "변경 중…" : "비밀번호 변경"}
       </button>
     </form>

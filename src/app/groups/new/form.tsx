@@ -33,7 +33,7 @@ export function GroupForm({ savedLikes, savedDislikes }: { savedLikes: string[];
           {GROUP_PURPOSES.map((p) => (
             <label
               key={p.value}
-              className="cursor-pointer rounded-lg border border-zinc-300 px-3 py-3 has-[:checked]:border-zinc-900 has-[:checked]:bg-zinc-900 has-[:checked]:text-white dark:border-zinc-700 dark:has-[:checked]:border-white dark:has-[:checked]:bg-white dark:has-[:checked]:text-zinc-900"
+              className="cursor-pointer rounded-lg border border-zinc-300 px-3 py-3 has-[:checked]:border-(--primary) has-[:checked]:bg-(--primary) has-[:checked]:text-(--on-primary) dark:border-zinc-700"
             >
               <input type="radio" name="type" value={p.value} required defaultChecked={values.type === p.value} className="sr-only" />
               <span className="block font-semibold">{p.label}</span>
@@ -53,7 +53,7 @@ export function GroupForm({ savedLikes, savedDislikes }: { savedLikes: string[];
       <button
         type="submit"
         disabled={pending}
-        className="rounded-lg bg-zinc-900 px-4 py-3 font-semibold text-white disabled:opacity-60 dark:bg-white dark:text-zinc-900"
+        className="rounded-lg btn-primary px-4 py-3 font-semibold"
       >
         {pending ? "만드는 중…" : "그룹 만들기"}
       </button>
