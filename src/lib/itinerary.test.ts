@@ -169,23 +169,29 @@ test("deadlineLimit: 먼 미래 일정은 24시간이 상한이다", () => {
 });
 
 test("deadlineLimit: 시작 시각까지 남은 시간이 24시간보다 적으면 그 시간(내림)이 상한이다", () => {
-  assert.equal(deadlineLimit("2026-12-11", 6, NOW), 18); // 내일 06:00 까지 18시간
-  assert.equal(deadlineLimit("2026-12-11", 0, NOW), 12); // 내일 0시까지 12시간
+  assert.equal(deadlineLimit("2026-12-11", 6, NOW), 17); // 내일 06:00 까지 18시간, 시작 1시간 전까지
+  assert.equal(deadlineLimit("2026-12-11", 0, NOW), 11); // 내일 0시까지 12시간, 1시간 전까지
 });
 
 test("deadlineLimit: 시작 시각이 없으면 그 날 0시까지로 계산한다", () => {
-  assert.equal(deadlineLimit("2026-12-11", null, NOW), 12);
+  assert.equal(deadlineLimit("2026-12-11", null, NOW), 11);
   assert.equal(deadlineLimit("2026-12-12", null, NOW), 24);
 });
 
 test("deadlineLimit: 시작까지 3시간 미만이면 마감을 두지 않는다", () => {
-  assert.equal(deadlineLimit("2026-12-11", 2, NOW), 14); // 14시간 남음
+  assert.equal(deadlineLimit("2026-12-11", 2, NOW), 13); // 14시간 남음, 1시간 전까지
   assert.equal(deadlineLimit("2026-12-10", 14, NOW), 0); // 오늘 14:00, 2시간 남음
-  assert.equal(deadlineLimit("2026-12-10", 15, NOW), MAX_DEADLINE_HOURS); // 오늘 15:00, 정확히 3시간 남음(상한 없음)
+  assert.equal(deadlineLimit("2026-12-10", 15, NOW), 2); // 오늘 15:00, 정확히 3시간 남음: 시작 1시간 전까지 2시간
 });
 
-test("deadlineLimit: 오늘 일정은 시작 시각이 없으면 상한을 두지 않는다", () => {
+test("deadlineLimit: 오늘 일정은 시작 시각이 없으면 시작을 알 수 없어 상한을 두지 않는다", () => {
   assert.equal(deadlineLimit("2026-12-10", null, NOW), MAX_DEADLINE_HOURS);
+});
+
+test("deadlineLimit: 오늘 일정은 시작 1시간 전까지다", () => {
+  assert.equal(deadlineLimit("2026-12-10", 18, NOW), 5); // 오늘 18:00, 6시간 남음 → 5시간
+  assert.equal(deadlineLimit("2026-12-10", 23, NOW), 10); // 11시간 남음 → 10시간
+  assert.equal(deadlineLimit("2026-12-10", 24, NOW), 11); // 자정까지 12시간 → 11시간
 });
 
 test("deadlineLimit: 날짜 형식이 이상하면 마감을 두지 않는다", () => {
