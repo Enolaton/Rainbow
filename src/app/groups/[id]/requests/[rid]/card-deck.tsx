@@ -106,7 +106,6 @@ export function CardDeck({ cards, initial }: { cards: DeckCardView[]; initial: R
           <p className="mt-1 text-lg font-medium">{current.name}</p>
           <CategoryLabel label={current.label} />
           {current.address && <p className="text-xs text-zinc-500">{current.address}</p>}
-          {current.reason && <p className="mt-2 text-sm">{current.reason}</p>}
           {current.url && (
             <a href={current.url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-xs underline">
               카카오맵에서 보기

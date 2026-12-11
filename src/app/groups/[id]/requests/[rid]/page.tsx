@@ -189,7 +189,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {request.status === "confirmed" && items.length > 0 && (
         <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">확정된 코스</h2>
+          <h2 className="sr-only">확정된 코스</h2>
           <ol className="flex flex-col gap-2">
             {items.map((it) => (
               <li key={it.position} className="rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700">
@@ -231,12 +231,12 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
                     ? `좋아요가 기준(${needed}표)에 못 미쳤어요.`
                     : ""}
             </p>
-          ) : openItem.deadline_at ? (
-            <div className="mb-2">
-              <DeadlineCountdown itemId={openItem.id} deadlineAt={openItem.deadline_at} />
-            </div>
           ) : (
-            <p className="mb-2 text-xs text-zinc-500">마감 없이 진행해요. 모두 반응하면 닫히고, 만든 사람이 바로 정할 수도 있어요.</p>
+            openItem.deadline_at && (
+              <div className="mb-2">
+                <DeadlineCountdown itemId={openItem.id} deadlineAt={openItem.deadline_at} />
+              </div>
+            )
           )}
           {!closedItem &&
             (amVoter ? (
