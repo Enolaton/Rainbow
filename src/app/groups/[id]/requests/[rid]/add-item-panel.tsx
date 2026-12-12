@@ -5,7 +5,7 @@ import { ADDABLE_KINDS, KIND_LABELS } from "@/lib/itinerary";
 import { openItemAction, type ItemActionState } from "../actions";
 import { DeadlineField } from "./deadline-field";
 
-const btn = "rounded-lg border border-zinc-300 px-3 py-1.5 text-sm active:scale-[0.98] disabled:opacity-60 dark:border-zinc-700";
+const btn = "min-h-11 rounded-lg border border-zinc-300 px-4 py-1.5 text-sm active:scale-[0.98] disabled:opacity-60 dark:border-zinc-700";
 
 /**
  * "일정 추가하기": 종류를 고르면 직전 확정 항목 근처의 후보를 카드 10장으로 만들어 함께 고르기를 시작한다.

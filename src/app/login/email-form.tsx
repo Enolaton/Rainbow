@@ -45,7 +45,7 @@ function SignUp({ next, switchTo }: { next: string; switchTo: (m: Mode) => void 
       <input name="password_confirm" type="password" autoComplete="new-password" placeholder="비밀번호 확인" required className={input} />
       <Messages state={state} />
       <button type="submit" disabled={pending} className={primary}>{pending ? "가입 중…" : "이메일로 가입"}</button>
-      <button type="button" onClick={() => switchTo("signin")} className="text-sm text-zinc-500 underline">이미 계정이 있어요</button>
+      <button type="button" onClick={() => switchTo("signin")} className="link-tap text-sm text-zinc-500 underline">이미 계정이 있어요</button>
     </form>
   );
 }
@@ -57,7 +57,7 @@ function Forgot({ switchTo }: { switchTo: (m: Mode) => void }) {
       <input name="email" type="email" autoComplete="email" placeholder="가입한 이메일" required defaultValue={state.email} className={input} />
       <Messages state={state} />
       <button type="submit" disabled={pending} className={primary}>{pending ? "보내는 중…" : "재설정 링크 받기"}</button>
-      <button type="button" onClick={() => switchTo("signin")} className="text-sm text-zinc-500 underline">로그인으로 돌아가기</button>
+      <button type="button" onClick={() => switchTo("signin")} className="link-tap text-sm text-zinc-500 underline">로그인으로 돌아가기</button>
     </form>
   );
 }

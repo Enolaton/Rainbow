@@ -3,6 +3,7 @@ import { DONG_ATTRIBUTION } from "@/lib/dongs";
 import { CONTACT_EMAIL, SERVICE_NAME } from "@/lib/site";
 
 const link = "underline underline-offset-2";
+const navLink = "link-tap underline underline-offset-2";
 
 /** 모든 화면 맨 아래에 두는 공통 푸터. 데이터 출처 고지, 개인정보처리방침, 문의처를 담는다. */
 export function SiteFooter() {
@@ -12,10 +13,10 @@ export function SiteFooter() {
       <div className="border-t border-zinc-200 pt-4 dark:border-zinc-800 md:flex md:gap-10">
         <div className="md:w-48 md:shrink-0">
           <p className="font-medium text-zinc-600 dark:text-zinc-400">{SERVICE_NAME}</p>
-          <nav className="mt-1 flex flex-wrap gap-x-3 gap-y-1" aria-label="서비스 정보">
-            <Link href="/privacy" className={link}>개인정보처리방침</Link>
+          <nav className="mt-1 flex flex-wrap gap-x-3" aria-label="서비스 정보">
+            <Link href="/privacy" className={navLink}>개인정보처리방침</Link>
             {CONTACT_EMAIL ? (
-              <a href={`mailto:${CONTACT_EMAIL}`} className={link}>문의하기</a>
+              <a href={`mailto:${CONTACT_EMAIL}`} className={navLink}>문의하기</a>
             ) : (
               <span>문의 이메일 준비 중</span>
             )}

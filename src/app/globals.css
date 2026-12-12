@@ -107,6 +107,15 @@ label[class*="cursor-pointer"]:has(:focus-visible) {
 }
 
 /* 으뜸 버튼: 눌림(색이 진해짐)과 처리 중(옅은 색 + 글자 변경)을 색으로 보여 준다. 처리 중에는 글자도 바뀌므로 색만으로 전달하지 않는다. */
+/* 글자만 있는 링크·버튼도 손가락으로 누르기 쉽게 세로 44px 를 확보한다. */
+.link-tap {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 0.5rem;
+}
+
 .btn-primary {
   background-color: var(--primary);
   color: var(--on-primary);

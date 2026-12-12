@@ -46,7 +46,7 @@ async function GroupDetail({ params }: { params: PageProps<"/groups/[id]">["para
 
       {group.type !== "solo" && (
         <section className="w-full rounded-lg border border-zinc-300 p-4 text-left dark:border-zinc-700">
-          <h2 className="text-sm font-medium">초대하기</h2>
+          <h2 className="text-base font-semibold">초대하기</h2>
           <p className="mt-2 break-all font-mono text-lg tracking-wider">{group.invite_code}</p>
           <p className="mt-1 break-all text-xs text-zinc-500">링크: {invitePath(group.invite_code)}</p>
           <p className="mt-2 text-xs text-zinc-500">코드나 링크를 받은 사람은 로그인 후 바로 참여할 수 있어요.</p>
@@ -54,7 +54,7 @@ async function GroupDetail({ params }: { params: PageProps<"/groups/[id]">["para
       )}
 
       <section className="w-full text-left">
-        <h2 className="mb-2 text-sm font-medium">멤버</h2>
+        <h2 className="mb-2 text-base font-semibold">멤버</h2>
         <ul className="flex flex-col gap-2">
           {members.map((m) => (
             <li key={m.user_id} className="flex items-center justify-between rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700">
@@ -69,7 +69,7 @@ async function GroupDetail({ params }: { params: PageProps<"/groups/[id]">["para
       </section>
 
       <section className="w-full text-left">
-        <h2 className="mb-2 text-sm font-medium">일정</h2>
+        <h2 className="mb-2 text-base font-semibold">일정</h2>
         <Link
           href={`/groups/${id}/requests/new`}
           className="mb-3 block rounded-lg btn-primary px-4 py-3 text-center font-semibold"
@@ -100,7 +100,7 @@ async function GroupDetail({ params }: { params: PageProps<"/groups/[id]">["para
       </section>
 
       <form action={leaveGroup.bind(null, id)} className="w-full text-left">
-        <button type="submit" className="text-sm text-zinc-500 underline">그룹 나가기</button>
+        <button type="submit" className="link-tap text-sm text-zinc-500 underline">그룹 나가기</button>
         <p className="mt-1 text-xs text-zinc-500">그룹장이 나가면 가장 오래된 멤버에게 넘어가고, 마지막 멤버가 나가면 그룹이 사라져요.</p>
       </form>
     </>
@@ -113,7 +113,7 @@ export default function GroupPage({ params }: PageProps<"/groups/[id]">) {
       <Suspense fallback={<p className="text-sm text-zinc-500">불러오는 중…</p>}>
         <GroupDetail params={params} />
       </Suspense>
-      <Link href="/groups" className="text-sm text-zinc-500 underline">내 그룹으로 돌아가기</Link>
+      <Link href="/groups" className="link-tap text-sm text-zinc-500 underline">내 그룹으로 돌아가기</Link>
     </main>
   );
 }

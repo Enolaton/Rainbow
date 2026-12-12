@@ -26,7 +26,7 @@ async function GroupList() {
         <li key={g.id}>
           <Link
             href={`/groups/${g.id}`}
-            className="flex items-center justify-between rounded-lg border border-zinc-300 px-4 py-3 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-900"
+            className="flex items-center justify-between gap-3 rounded-lg border border-zinc-300 px-4 py-3 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-900"
           >
             <span className="font-semibold">{g.name}</span>
             <span className="text-sm text-zinc-500">{purposeLabel(g.type)}</span>
@@ -50,7 +50,7 @@ export default function GroupsPage() {
       >
         새 그룹 만들기
       </Link>
-      <Link href="/" className="text-sm text-zinc-500 underline">홈으로</Link>
+      <Link href="/" className="link-tap text-sm text-zinc-500 underline">홈으로</Link>
     </main>
   );
 }

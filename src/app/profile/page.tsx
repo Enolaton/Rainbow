@@ -33,7 +33,7 @@ async function ProfileContent() {
     <>
       <OnboardingForm next="/" edit defaults={defaults} />
       <section className="w-full border-t border-zinc-200 pt-6 text-left dark:border-zinc-800">
-        <h2 className="mb-2 text-sm font-medium">회원 탈퇴</h2>
+        <h2 className="mb-2 text-base font-semibold">회원 탈퇴</h2>
         <DeleteForm />
       </section>
     </>
@@ -47,8 +47,8 @@ export default function ProfilePage() {
       <Suspense fallback={<p className="text-sm text-zinc-500">불러오는 중…</p>}>
         <ProfileContent />
       </Suspense>
-      <Link href="/privacy" className="text-sm text-zinc-500 underline">개인정보처리방침</Link>
-      <Link href="/" className="text-sm text-zinc-500 underline">홈으로</Link>
+      <Link href="/privacy" className="link-tap text-sm text-zinc-500 underline">개인정보처리방침</Link>
+      <Link href="/" className="link-tap text-sm text-zinc-500 underline">홈으로</Link>
     </main>
   );
 }

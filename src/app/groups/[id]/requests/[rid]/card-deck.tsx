@@ -107,7 +107,7 @@ export function CardDeck({ cards, initial }: { cards: DeckCardView[]; initial: R
           <CategoryLabel label={current.label} />
           {current.address && <p className="text-xs text-zinc-500">{current.address}</p>}
           {current.url && (
-            <a href={current.url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-xs underline">
+            <a href={current.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-xs underline">
               카카오맵에서 보기
             </a>
           )}
@@ -117,7 +117,7 @@ export function CardDeck({ cards, initial }: { cards: DeckCardView[]; initial: R
                 key={b.value}
                 type="button"
                 onClick={() => react(current, b.value)}
-                className={`flex-1 rounded-lg border px-3 py-2 text-sm active:scale-[0.98] ${b.cls}`}
+                className={`min-h-12 flex-1 rounded-lg border px-3 py-2 text-sm active:scale-[0.98] ${b.cls}`}
               >
                 {b.label}
               </button>
@@ -129,7 +129,7 @@ export function CardDeck({ cards, initial }: { cards: DeckCardView[]; initial: R
         <div className="rounded-lg border border-zinc-300 px-4 py-3 text-sm dark:border-zinc-700">
           <p>모든 카드에 반응했어요.</p>
           {holds.length > 0 && (
-            <button type="button" onClick={() => setReviewing(true)} className="mt-1 text-xs underline">
+            <button type="button" onClick={() => setReviewing(true)} className="inline-flex min-h-11 items-center text-xs underline">
               보류한 {holds.length}장 다시 보기
             </button>
           )}
@@ -141,7 +141,7 @@ export function CardDeck({ cards, initial }: { cards: DeckCardView[]; initial: R
         </p>
       )}
       <details className="text-xs text-zinc-500">
-        <summary className="cursor-pointer">내 반응 보기</summary>
+        <summary className="flex min-h-11 cursor-pointer items-center">내 반응 보기</summary>
         <ul className="mt-1 flex flex-col gap-0.5">
           {cards.map((c) => (
             <li key={c.id}>
