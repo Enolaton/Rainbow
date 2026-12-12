@@ -27,8 +27,15 @@ const STATUS_LABEL: Record<string, string> = {
   confirmed: "확정",
 };
 
-async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/requests/[rid]">["params"] }) {
+async function RequestDetail({
+  params,
+  searchParams,
+}: {
+  params: PageProps<"/groups/[id]/requests/[rid]">["params"];
+  searchParams: PageProps<"/groups/[id]/requests/[rid]">["searchParams"];
+}) {
   const { id, rid } = await params;
+  const recFailed = (await searchParams).rec === "failed";
   if (!isUuid(id) || !isUuid(rid)) notFound();
   const here = `/groups/${id}/requests/${rid}`;
 
@@ -469,6 +476,11 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {iAmParticipant && allDone && (collecting || request.status === "recommended") && (
         <form action={retryRecommendation.bind(null, rid, id)} className="w-full">
+          {recFailed && (
+            <p role="alert" className="mb-2 text-center text-sm text-red-600 dark:text-red-400">
+              추천을 만들지 못했어요. 잠시 후 아래 버튼을 다시 눌러 주세요.
+            </p>
+          )}
           <PendingButton
             pendingText="추천을 계산하는 중…"
             hint="이동시간을 조회해서 10~20초 걸려요. 잠시만 기다려 주세요."
@@ -484,11 +496,11 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
   );
 }
 
-export default function RequestPage({ params }: PageProps<"/groups/[id]/requests/[rid]">) {
+export default function RequestPage({ params, searchParams }: PageProps<"/groups/[id]/requests/[rid]">) {
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col items-center gap-6 px-4 py-10">
       <Suspense fallback={<p className="text-sm text-zinc-500">불러오는 중…</p>}>
-        <RequestDetail params={params} />
+        <RequestDetail params={params} searchParams={searchParams} />
       </Suspense>
     </main>
   );
