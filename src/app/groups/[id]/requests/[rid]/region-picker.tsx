@@ -51,10 +51,10 @@ export function RegionPicker({ onPick }: { onPick: (r: Region) => void }) {
   return (
     <div>
       <div role="tablist" className="mb-3 grid grid-cols-2 gap-1 rounded-lg bg-zinc-100 p-1 text-sm dark:bg-zinc-800">
-        <button type="button" role="tab" aria-selected={mode === "station"} onClick={() => setMode("station")} className={`rounded-md py-2 ${mode === "station" ? tabOn : tabOff}`}>
+        <button type="button" role="tab" aria-selected={mode === "station"} onClick={() => setMode("station")} className={`min-h-11 rounded-md py-2 ${mode === "station" ? tabOn : tabOff}`}>
           지하철역
         </button>
-        <button type="button" role="tab" aria-selected={mode === "dong"} onClick={() => setMode("dong")} className={`rounded-md py-2 ${mode === "dong" ? tabOn : tabOff}`}>
+        <button type="button" role="tab" aria-selected={mode === "dong"} onClick={() => setMode("dong")} className={`min-h-11 rounded-md py-2 ${mode === "dong" ? tabOn : tabOff}`}>
           동네로 찾기
         </button>
       </div>

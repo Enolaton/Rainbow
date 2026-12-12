@@ -20,7 +20,7 @@ export default function NewGroupPage() {
       <Suspense fallback={<p className="text-sm text-zinc-500">불러오는 중…</p>}>
         <NewGroupContent />
       </Suspense>
-      <Link href="/groups" className="text-sm text-zinc-500 underline">내 그룹으로 돌아가기</Link>
+      <Link href="/groups" className="link-tap text-sm text-zinc-500 underline">내 그룹으로 돌아가기</Link>
     </main>
   );
 }

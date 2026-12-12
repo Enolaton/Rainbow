@@ -479,7 +479,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
           {!collecting && <p className="mt-1 text-center text-xs text-zinc-500">지금까지 추천한 곳은 빼고 다시 골라요.</p>}
         </form>
       )}
-      <Link href={`/groups/${id}`} className="text-sm text-zinc-500 underline">그룹으로 돌아가기</Link>
+      <Link href={`/groups/${id}`} className="link-tap text-sm text-zinc-500 underline">그룹으로 돌아가기</Link>
     </>
   );
 }

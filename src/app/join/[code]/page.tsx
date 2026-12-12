@@ -23,7 +23,7 @@ export default function JoinPage({ params }: PageProps<"/join/[code]">) {
       <Suspense fallback={<div className="h-12 w-full" aria-hidden />}>
         <JoinContent params={params} />
       </Suspense>
-      <Link href="/" className="text-sm text-zinc-500 underline">처음으로</Link>
+      <Link href="/" className="link-tap text-sm text-zinc-500 underline">처음으로</Link>
     </main>
   );
 }

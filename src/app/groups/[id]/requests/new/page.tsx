@@ -41,7 +41,7 @@ async function NewRequestContent({ params }: { params: PageProps<"/groups/[id]/r
         nowHour={nowHourKst()}
         defaultBudget={profile?.budget_band ? String(profile.budget_band) : ""}
       />
-      <Link href={`/groups/${id}`} className="text-sm text-zinc-500 underline">그룹으로 돌아가기</Link>
+      <Link href={`/groups/${id}`} className="link-tap text-sm text-zinc-500 underline">그룹으로 돌아가기</Link>
     </>
   );
 }

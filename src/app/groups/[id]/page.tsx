@@ -100,7 +100,7 @@ async function GroupDetail({ params }: { params: PageProps<"/groups/[id]">["para
       </section>
 
       <form action={leaveGroup.bind(null, id)} className="w-full text-left">
-        <button type="submit" className="text-sm text-zinc-500 underline">그룹 나가기</button>
+        <button type="submit" className="link-tap text-sm text-zinc-500 underline">그룹 나가기</button>
         <p className="mt-1 text-xs text-zinc-500">그룹장이 나가면 가장 오래된 멤버에게 넘어가고, 마지막 멤버가 나가면 그룹이 사라져요.</p>
       </form>
     </>
@@ -113,7 +113,7 @@ export default function GroupPage({ params }: PageProps<"/groups/[id]">) {
       <Suspense fallback={<p className="text-sm text-zinc-500">불러오는 중…</p>}>
         <GroupDetail params={params} />
       </Suspense>
-      <Link href="/groups" className="text-sm text-zinc-500 underline">내 그룹으로 돌아가기</Link>
+      <Link href="/groups" className="link-tap text-sm text-zinc-500 underline">내 그룹으로 돌아가기</Link>
     </main>
   );
 }
