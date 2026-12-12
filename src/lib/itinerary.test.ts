@@ -327,6 +327,9 @@ test("acceptsNearby: 공원은 분류에 공원이 있고 시설 이름이 아�
   assert.ok(acceptsNearby("park", mkPark("서울숲", "여행 > 공원 > 도시근린공원")));
   assert.ok(acceptsNearby("park", mkPark("뚝섬한강공원", "여행 > 관광,명소 > 공원 > 한강시민공원")));
   assert.ok(!acceptsNearby("park", mkPark("공원약국", "의료,건강 > 약국")));
+  // 카카오의 "공원시설물" 분류는 이름에 공원이 들어가지만 음수대·벤치 같은 시설이다(프리뷰에서 실제로 나왔다)
+  assert.ok(!acceptsNearby("park", mkPark("창천근린공원 음수대", "여행 > 관광,명소 > 공원시설물")));
+  assert.ok(!acceptsNearby("park", mkPark("공원 정자", "여행 > 공원시설물")));
   assert.ok(!acceptsNearby("park", mkPark("서울숲 공영주차장", "교통,수송 > 주차장")));
   assert.ok(!acceptsNearby("park", mkPark("서울숲 공원 화장실", "여행 > 공원 > 도시근린공원")));
   assert.ok(!acceptsNearby("park", mkPark("공원 앞 카페", "음식점 > 카페")));

@@ -76,11 +76,14 @@ export function acceptsKind(kind: ItemKind, group: string): boolean {
   return group === "카페" || group === "간식";
 }
 
-const NOT_PARK_NAME = /주차장|화장실|매표소|관리사무소|입구|체육관|도서관|어린이집/;
+const NOT_PARK_NAME = /주차장|화장실|매표소|관리사무소|입구|체육관|도서관|어린이집|음수대|시설물/;
 
-/** 후보가 이 종류에 맞는지: 공원은 분류 이름에 "공원"이 있고 시설 이름(주차장·화장실 등)이 아니어야 한다. 나머지는 큰 분류로 거른다. */
+/**
+ * 후보가 이 종류에 맞는지: 공원은 분류 이름의 한 단계가 정확히 "공원"이어야 한다("공원시설물"처럼 이름에 공원이 들어간 분류는
+ * 음수대·벤치 같은 시설이라 받지 않는다). 시설 이름(주차장·화장실 등)도 뺀다. 나머지는 큰 분류로 거른다.
+ */
 export function acceptsNearby(kind: ItemKind, n: Nearby): boolean {
-  if (kind === "park") return (n.group === "공원" || (n.categoryName ?? "").includes("공원")) && !NOT_PARK_NAME.test(n.name);
+  if (kind === "park") return n.group === "공원" && !NOT_PARK_NAME.test(n.name);
   return acceptsKind(kind, n.group);
 }
 
