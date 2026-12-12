@@ -10,7 +10,7 @@ export function RemoveLastButton({ groupId, requestId, name }: { groupId: string
     <form action={action} className="mt-1">
       <input type="hidden" name="group_id" value={groupId} />
       <input type="hidden" name="request_id" value={requestId} />
-      <button type="submit" disabled={pending} aria-label={`${name} 빼기`} className="text-xs text-zinc-500 underline disabled:opacity-60">
+      <button type="submit" disabled={pending} aria-label={`${name} 빼기`} className="link-tap text-xs text-zinc-500 underline disabled:opacity-60">
         {pending ? "빼는 중…" : "빼기"}
       </button>
       {state.error && (

@@ -8,7 +8,7 @@ export default function JoinByCodePage() {
       <h1 className="text-2xl font-bold tracking-tight">코드로 그룹 입장하기</h1>
       <p className="text-sm text-zinc-600 dark:text-zinc-300">친구에게 받은 초대 코드를 입력해 주세요.</p>
       <CodeForm />
-      <Link href="/" className="text-sm text-zinc-500 underline">처음으로</Link>
+      <Link href="/" className="link-tap text-sm text-zinc-500 underline">처음으로</Link>
     </main>
   );
 }

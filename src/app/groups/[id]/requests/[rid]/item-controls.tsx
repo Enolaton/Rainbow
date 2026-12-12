@@ -51,7 +51,7 @@ export function CancelItemButton({ groupId, requestId }: { groupId: string; requ
     <form action={action} className="mt-3">
       <input type="hidden" name="group_id" value={groupId} />
       <input type="hidden" name="request_id" value={requestId} />
-      <button type="submit" disabled={pending} className="text-xs text-zinc-500 underline disabled:opacity-60">
+      <button type="submit" disabled={pending} className="link-tap text-xs text-zinc-500 underline disabled:opacity-60">
         {pending ? "취소하는 중…" : "이 항목 취소하기"}
       </button>
       {state.error && (

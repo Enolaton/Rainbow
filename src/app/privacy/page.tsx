@@ -163,7 +163,7 @@ export default function PrivacyPage() {
       </ul>
 
       <p className="mt-8 text-center">
-        <Link href="/" className="text-sm text-zinc-500 underline">홈으로</Link>
+        <Link href="/" className="link-tap text-sm text-zinc-500 underline">홈으로</Link>
       </p>
     </main>
   );

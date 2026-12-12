@@ -189,7 +189,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {request.status === "confirmed" && items.length > 0 && (
         <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">확정된 코스</h2>
+          <h2 className="mb-2 text-base font-semibold">확정된 코스</h2>
           <ol className="flex flex-col gap-2">
             {items.map((it) => (
               <li key={it.position} className="rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700">
@@ -199,7 +199,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
                 <p className="font-medium">{it.name}</p>
                 {it.address && <p className="text-xs text-zinc-500">{it.address}</p>}
                 {it.url && (
-                  <a href={it.url} target="_blank" rel="noopener noreferrer" className="text-xs underline">
+                  <a href={it.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-xs underline">
                     카카오맵에서 보기
                   </a>
                 )}
@@ -314,14 +314,14 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {isCreator && request.status === "confirmed" && !openItem && items.length > 0 && items.length < MAX_ITEMS && (
         <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">일정 추가하기</h2>
+          <h2 className="mb-2 text-base font-semibold">일정 추가하기</h2>
           <AddItemPanel key={items.length} groupId={id} requestId={rid} lastName={items[items.length - 1].name ?? ""} deadlineMax={deadlineMax} />
         </section>
       )}
 
       {request.status === "confirmed" ? (
         <details className="w-full text-left">
-          <summary className="cursor-pointer text-sm font-medium">함께 가는 사람 ({rows.length}명)</summary>
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">함께 가는 사람 ({rows.length}명)</summary>
           <div className="mt-2">
         <ul className="flex flex-col gap-2">
           {rows.map((p) => (
@@ -340,7 +340,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
         </details>
       ) : (
       <section className="w-full text-left">
-        <h2 className="mb-2 text-sm font-medium">함께 가는 사람</h2>
+        <h2 className="mb-2 text-base font-semibold">함께 가는 사람</h2>
         <ul className="flex flex-col gap-2">
           {rows.map((p) => (
             <li key={p.user_id} className="flex items-center justify-between rounded-lg border border-zinc-300 px-4 py-3 dark:border-zinc-700">
@@ -359,7 +359,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {iAmParticipant && collecting && (
         <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">내 조건</h2>
+          <h2 className="mb-2 text-base font-semibold">내 조건</h2>
           {myInput && (
             <p className="mb-3 text-xs text-zinc-500">
               저장됨: {myInput.start_label} · {moodLabel(myInput.mood)} · 이동 {toleranceLabel(myInput.travel_tolerance)}
@@ -383,7 +383,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {rec && (request.status === "confirmed" ? (
         <details className="w-full text-left">
-          <summary className="cursor-pointer text-sm font-medium">추천 장소 다시 보기</summary>
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">추천 장소 다시 보기</summary>
           <div className="mt-2">
           <div className="mb-2 flex items-start justify-between gap-2">
             <ShareButton recommendationId={rec.id} />
@@ -402,7 +402,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
       ) : (
         <section className="w-full text-left">
           <div className="mb-2 flex items-start justify-between gap-2">
-            <h2 className="text-sm font-medium">추천 장소</h2>
+            <h2 className="text-base font-semibold">추천 장소</h2>
             <ShareButton recommendationId={rec.id} />
           </div>
           <RecommendationCards
@@ -419,7 +419,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {rec && canRate && (
         <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">다녀오셨나요?</h2>
+          <h2 className="mb-2 text-base font-semibold">다녀오셨나요?</h2>
           <div className="flex items-center gap-2">
             {([[1, "좋았어요"], [-1, "별로예요"]] as const).map(([value, label]) => (
               <form key={value} action={rateAction.bind(null, rec.id, value, id, rid)}>
@@ -443,7 +443,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {isCreator && recResult && recResult.places.length > 0 && request.status === "recommended" && (
         <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">첫 장소 확정하기</h2>
+          <h2 className="mb-2 text-base font-semibold">첫 장소 확정하기</h2>
           <FirstPlaceForm
             groupId={id}
             requestId={rid}
@@ -456,7 +456,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {isCreator && !openItem && recResult && recResult.places.length > 0 && request.status === "confirmed" && items.length === 1 && (
         <section className="w-full text-left">
-          <h2 className="mb-2 text-sm font-medium">첫 장소 바꾸기</h2>
+          <h2 className="mb-2 text-base font-semibold">첫 장소 바꾸기</h2>
           <FirstPlaceForm
             groupId={id}
             requestId={rid}
@@ -479,7 +479,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
           {!collecting && <p className="mt-1 text-center text-xs text-zinc-500">지금까지 추천한 곳은 빼고 다시 골라요.</p>}
         </form>
       )}
-      <Link href={`/groups/${id}`} className="text-sm text-zinc-500 underline">그룹으로 돌아가기</Link>
+      <Link href={`/groups/${id}`} className="link-tap text-sm text-zinc-500 underline">그룹으로 돌아가기</Link>
     </>
   );
 }
