@@ -223,6 +223,15 @@ export function groupScore(t: GroupTally | undefined): number {
 const cardKey = (c: { name: string; lat: number; lng: number }) => `${c.name}|${c.lat.toFixed(3)}|${c.lng.toFixed(3)}`;
 
 /**
+ * 후보에서 이미 코스에 확정된 곳을 뺀다(같은 이름이어도 좌표가 다르면 다른 가게다). 식당을 두 번 담거나 술 항목이
+ * 식당과 같은 카카오 분류(음식점)를 쓰기 때문에, 이미 정한 가게가 다시 후보로 나오는 것을 막는다.
+ */
+export function withoutPlaces<T extends { name: string; lat: number; lng: number }>(candidates: T[], places: { name: string; lat: number; lng: number }[]): T[] {
+  const taken = new Set(places.map(cardKey));
+  return candidates.filter((c) => !taken.has(cardKey(c)));
+}
+
+/**
  * "다시 선택"에서 이어 줄 카드 묶음을 만든다. 이미 보여 준 카드는 빼고, 남은 후보를
  * 점수 = 분류 반응 점수 + 탐색 보너스(아직 반응을 못 받은 분류) − 거리 감점(가까운 순에서 멀수록)로 정렬한다.
  * 이유 문구는 점수에서 가장 큰 항으로 만든다. 거리는 보여 주지 않는다(결정 2026-12-10).

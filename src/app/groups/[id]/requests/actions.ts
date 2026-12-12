@@ -15,6 +15,7 @@ import {
   pickNextDeck,
   type GroupTally,
   type ItemKind,
+  withoutPlaces,
 } from "@/lib/itinerary";
 import { searchNearby, searchStations } from "@/lib/kakao-local";
 import type { Region } from "@/lib/regions";
@@ -176,6 +177,13 @@ export async function rateAction(recommendationId: string, rating: number, group
   redirect(here);
 }
 
+/** 코스에 확정된 항목을 제외 목록(이름·좌표)으로 바꾼다. 좌표가 없는 항목은 비교할 수 없어 뺀다. */
+function coursePlaces(course: { name: string | null; lat: number | string | null; lng: number | string | null }[] | null) {
+  return (course ?? []).flatMap((c) =>
+    c.name !== null && c.lat !== null && c.lng !== null ? [{ name: c.name, lat: Number(c.lat), lng: Number(c.lng) }] : [],
+  );
+}
+
 /** 카드 묶음을 고를 후보 풀 크기(카카오에서 이만큼 모아 그중 10장을 고른다). */
 const SEARCH_POOL = 30;
 /** "다시 선택"은 앞서 보여 준 카드를 뺀 나머지에서 고르므로 카카오가 줄 수 있는 만큼(15곳 × 3쪽) 넓게 찾는다. */
@@ -240,18 +248,19 @@ export async function openItemAction(_prev: ItemActionState, form: FormData): Pr
   if (!request || request.created_by !== userId) return { error: "요청을 찾을 수 없어요." };
   const deadline = parseDeadlineHours(form.get("deadline_hours"), deadlineLimit(request.target_date, request.start_hour));
   if (!deadline.ok) return { error: deadline.error };
-  const { data: last } = await supabase
+  const { data: course } = await supabase
     .from("outing_items")
     .select("name, lat, lng")
     .eq("request_id", where.requestId)
     .eq("status", "confirmed")
-    .order("position", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .order("position", { ascending: false });
+  const last = course?.[0];
   if (!last || last.lat === null || last.lng === null) return { error: "먼저 첫 장소를 확정해 주세요." };
 
-  const found = await searchNearby({ lat: last.lat, lng: last.lng }, category, (n) => acceptsKind(kind as ItemKind, n.group), SEARCH_POOL);
-  if (found === null) return { error: `후보를 찾지 못했어요. ${GENERIC}` };
+  const searched = await searchNearby({ lat: last.lat, lng: last.lng }, category, (n) => acceptsKind(kind as ItemKind, n.group), SEARCH_POOL);
+  if (searched === null) return { error: `후보를 찾지 못했어요. ${GENERIC}` };
+  // 이미 코스에 정한 가게는 후보에서 뺀다(식당을 두 번 담거나, 술 항목에 식당으로 정한 곳이 나오는 일을 막는다).
+  const found = withoutPlaces(searched, coursePlaces(course));
   if (found.length === 0) return { error: "주변에서 후보를 찾지 못했어요. 다른 종류를 골라 주세요." };
 
   const { error } = await supabase.rpc("open_outing_item", {
@@ -288,7 +297,7 @@ export async function reselectItemAction(_prev: ItemActionState, form: FormData)
   const deadline = parseDeadlineHours(form.get("deadline_hours"), deadlineLimit(request.target_date, request.start_hour));
   if (!deadline.ok) return { error: deadline.error };
 
-  const [{ data: item }, { data: shown }, { data: scores }, { data: last }] = await Promise.all([
+  const [{ data: item }, { data: shown }, { data: scores }, { data: course }] = await Promise.all([
     supabase.from("outing_items").select("id, kind, status").eq("id", itemId).eq("request_id", where.requestId).maybeSingle(),
     supabase.from("item_cards").select("name, lat, lng").eq("item_id", itemId),
     supabase.rpc("item_group_scores", { p_item_id: itemId }),
@@ -297,13 +306,12 @@ export async function reselectItemAction(_prev: ItemActionState, form: FormData)
       .select("name, lat, lng")
       .eq("request_id", where.requestId)
       .eq("status", "confirmed")
-      .order("position", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+      .order("position", { ascending: false }),
   ]);
   const kind = item?.kind as ItemKind | undefined;
   const category = kind ? KIND_CATEGORY[kind] : undefined;
   if (!item || item.status !== "closed" || !kind || !category) return { error: "투표가 닫힌 항목에서만 다시 고를 수 있어요." };
+  const last = course?.[0];
   if (!last || last.lat === null || last.lng === null) return { error: "먼저 첫 장소를 확정해 주세요." };
   const already = shown ?? [];
   if (already.length + RESELECT_SIZE > MAX_CARDS_PER_ITEM) {
@@ -313,7 +321,7 @@ export async function reselectItemAction(_prev: ItemActionState, form: FormData)
   const found = await searchNearby({ lat: last.lat, lng: last.lng }, category, (n) => acceptsKind(kind, n.group), RESELECT_POOL);
   if (found === null) return { error: `후보를 찾지 못했어요. ${GENERIC}` };
   const deck = pickNextDeck(
-    found,
+    withoutPlaces(found, coursePlaces(course)),
     last.name ?? "앞 장소",
     already.map((c) => ({ name: c.name, lat: Number(c.lat), lng: Number(c.lng) })),
     (Array.isArray(scores) ? scores : []) as GroupTally[],
