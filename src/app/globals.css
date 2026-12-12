@@ -113,7 +113,9 @@ label[class*="cursor-pointer"]:has(:focus-visible) {
   min-height: 2.75rem;
   align-items: center;
   justify-content: center;
+  /* 좌우 여백은 누르는 영역만 넓히고, 음수 바깥 여백으로 글자 위치는 본문과 맞춘다. */
   padding-inline: 0.5rem;
+  margin-inline: -0.5rem;
 }
 
 .btn-primary {
