@@ -5,10 +5,9 @@ import { redirect } from "next/navigation";
 import { isUuid, parseConditionForm, parseRequestForm } from "@/lib/outings";
 import type { PublicMember } from "@/lib/groups";
 import {
-  acceptsKind,
   ADDABLE_KINDS,
   deadlineLimit,
-  KIND_CATEGORY,
+  KIND_SEARCH,
   MAX_CARDS_PER_ITEM,
   parseDeadlineHours,
   pickDeck,
@@ -17,7 +16,7 @@ import {
   type ItemKind,
   withoutPlaces,
 } from "@/lib/itinerary";
-import { searchNearby, searchStations } from "@/lib/kakao-local";
+import { findCandidates, searchStations } from "@/lib/kakao-local";
 import type { Region } from "@/lib/regions";
 import { runRecommendation } from "@/lib/recommend-run";
 import { currentUserId } from "@/lib/supabase/auth";
@@ -235,7 +234,7 @@ export async function openItemAction(_prev: ItemActionState, form: FormData): Pr
   const where = ids(form);
   if (!where) return { error: "요청을 찾을 수 없어요." };
   const kind = form.get("kind");
-  const category = typeof kind === "string" ? KIND_CATEGORY[kind as ItemKind] : undefined;
+  const category = typeof kind === "string" ? KIND_SEARCH[kind as ItemKind] : undefined;
   if (typeof kind !== "string" || !ADDABLE_KINDS.includes(kind as ItemKind) || !category) return { error: "고를 수 없는 종류예요." };
 
   const supabase = await createClient();
@@ -259,7 +258,7 @@ export async function openItemAction(_prev: ItemActionState, form: FormData): Pr
   const last = course?.[0];
   if (!last || last.lat === null || last.lng === null) return { error: "먼저 첫 장소를 확정해 주세요." };
 
-  const searched = await searchNearby({ lat: last.lat, lng: last.lng }, category, (n) => acceptsKind(kind as ItemKind, n.group), SEARCH_POOL);
+  const searched = await findCandidates({ lat: last.lat, lng: last.lng }, kind as ItemKind, SEARCH_POOL);
   if (searched === null) return { error: `후보를 찾지 못했어요. ${GENERIC}` };
   // 이미 코스에 정한 가게는 후보에서 뺀다(식당을 두 번 담거나, 술 항목에 식당으로 정한 곳이 나오는 일을 막는다).
   const found = withoutPlaces(searched, coursePlaces(course));
@@ -311,7 +310,7 @@ export async function reselectItemAction(_prev: ItemActionState, form: FormData)
       .order("position", { ascending: false }),
   ]);
   const kind = item?.kind as ItemKind | undefined;
-  const category = kind ? KIND_CATEGORY[kind] : undefined;
+  const category = kind ? KIND_SEARCH[kind] : undefined;
   if (!item || item.status !== "closed" || !kind || !category) return { error: "투표가 닫힌 항목에서만 다시 고를 수 있어요." };
   const last = course?.[0];
   if (!last || last.lat === null || last.lng === null) return { error: "먼저 첫 장소를 확정해 주세요." };
@@ -320,7 +319,7 @@ export async function reselectItemAction(_prev: ItemActionState, form: FormData)
     return { error: "더 받을 후보가 없어요. 지금까지의 최다 좋아요로 정하거나 항목을 취소해 주세요." };
   }
 
-  const found = await searchNearby({ lat: last.lat, lng: last.lng }, category, (n) => acceptsKind(kind, n.group), RESELECT_POOL);
+  const found = await findCandidates({ lat: last.lat, lng: last.lng }, kind, RESELECT_POOL);
   if (found === null) return { error: `후보를 찾지 못했어요. ${GENERIC}` };
   const deck = pickNextDeck(
     withoutPlaces(found, coursePlaces(course)),
