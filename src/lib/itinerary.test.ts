@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptsKind, ADDABLE_KINDS, ITEM_KINDS, KIND_CATEGORY, KIND_LABELS, NEARBY_CATEGORIES, parseCategory, parseNearby, pickDeck, likesNeeded, reactErrorMessage, DECK_SIZE, REACTIONS, deadlineLimit, parseDeadlineHours, remainingLabel, groupScore, pickNextDeck, MAX_DEADLINE_HOURS, deadlinePassed, type Nearby } from "./itinerary.ts";
+import { acceptsKind, ADDABLE_KINDS, ITEM_KINDS, KIND_CATEGORY, KIND_LABELS, NEARBY_CATEGORIES, parseCategory, parseNearby, pickDeck, likesNeeded, reactErrorMessage, DECK_SIZE, REACTIONS, deadlineLimit, parseDeadlineHours, remainingLabel, groupScore, pickNextDeck, MAX_DEADLINE_HOURS, deadlinePassed, withoutPlaces, type Nearby } from "./itinerary.ts";
 
 test("주변 검색 응답: 이름·좌표가 맞는 것만, 도로명 주소를 먼저 쓴다", () => {
   const body = {
@@ -287,6 +287,24 @@ test("pickNextDeck: 이름이 같아도 좌표가 다르면 다른 가게다", (
   const deck = pickNextDeck(nearby, "x", [{ name: "분점", lat: 37.5, lng: 127.0 }], [], 10);
   assert.equal(deck.length, 1);
   assert.equal(deck[0].lat, 37.505);
+});
+
+test("withoutPlaces: 이미 코스에 있는 가게는 후보에서 뺀다", () => {
+  const nearby = [mk("덤버거", "양식", 0), mk("다른집", "한식", 1), mk("셋째집", "일식", 2)];
+  const out = withoutPlaces(nearby, [{ name: "덤버거", lat: nearby[0].lat, lng: nearby[0].lng }]);
+  assert.deepEqual(out.map((n) => n.name), ["다른집", "셋째집"]);
+});
+
+test("withoutPlaces: 이름이 같아도 좌표가 다르면 다른 가게라 남긴다", () => {
+  const nearby = [mk("분점", "한식", 0), mk("분점", "한식", 5)];
+  const out = withoutPlaces(nearby, [{ name: "분점", lat: nearby[0].lat, lng: nearby[0].lng }]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].lat, nearby[1].lat);
+});
+
+test("withoutPlaces: 제외할 곳이 없으면 그대로 돌려준다", () => {
+  const nearby = [mk("가", "한식", 0), mk("나", "일식", 1)];
+  assert.equal(withoutPlaces(nearby, []).length, 2);
 });
 
 test("deadlinePassed: 마감이 없거나 읽을 수 없으면 지나지 않은 것이다", () => {

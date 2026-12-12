@@ -30,7 +30,7 @@ export function ConfirmCardButton({
       <button
         type="submit"
         disabled={pending}
-        aria-label={`${name}로 정하기`}
+        aria-label={`${name}: 여기로 정하기`}
         className="rounded-md border border-zinc-300 px-2 py-1 text-xs active:scale-[0.98] disabled:opacity-60 dark:border-zinc-700"
       >
         {pending ? "정하는 중…" : label}
