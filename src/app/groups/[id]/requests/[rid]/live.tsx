@@ -4,9 +4,20 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 
+/** 실시간 연결이 끊긴 동안 화면을 새로 읽는 간격(ms). */
+const FALLBACK_POLL_MS = 15_000;
+/** 연결이 멀쩡해 보여도 알림을 놓쳤을 때를 대비해, 화면이 보이는 동안 이 간격으로 한 번씩 새로 읽는다(ms). */
+const SAFETY_POLL_MS = 60_000;
+/** 탭이 이 시간 넘게 숨어 있다 돌아오면 바로 새로 읽는다(ms). */
+const HIDDEN_REFRESH_MS = 5_000;
+
 /**
- * 같은 요청의 참여자가 조건을 입력하거나, 항목이 열리고 정해지거나, 카드 반응 수가 바뀌면 화면을 새로 읽는다.
+ * 같은 요청의 참여자가 조건을 입력하거나, 추천에 투표하거나, 항목이 열리고 정해지거나, 카드 반응 수가 바뀌면 화면을 새로 읽는다.
  * 이 컴포넌트는 아무것도 그리지 않는다. 변경 알림은 RLS 를 따르므로 그룹 멤버에게만 간다.
+ *
+ * 실시간 알림은 오래 열어 둔 화면에서 조용히 끊기는 일이 있어(2026-12-12 두 계정 확인에서 만든 사람 화면이 갱신을 놓침),
+ * 알림에만 기대지 않고 보조 장치를 둔다: 탭으로 돌아올 때·인터넷이 돌아올 때·연결이 복구될 때 새로 읽고,
+ * 연결이 끊겨 있으면 짧은 간격으로, 멀쩡해 보여도 느슨한 간격으로 새로 읽는다.
  */
 export function RequestLive({ requestId, myId }: { requestId: string; myId: string }) {
   const router = useRouter();
@@ -14,14 +25,40 @@ export function RequestLive({ requestId, myId }: { requestId: string; myId: stri
 
   useEffect(() => {
     const supabase = createClient();
+    let disposed = false;
+    let connected = false;
+    let wasDown = false;
+    let hiddenAt: number | null = null;
+    let poll: ReturnType<typeof setInterval> | null = null;
+
+    const visible = () => document.visibilityState === "visible";
     // 변경이 몰려 와도 화면은 한 번만 새로 읽는다(카드 반응마다 모두의 화면을 읽으면 느려진다).
     const refresh = () => {
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => router.refresh(), 1500);
     };
+    const refreshNow = () => {
+      if (timer.current) clearTimeout(timer.current);
+      router.refresh();
+    };
+    // 보조 새로 읽기: 연결이 끊겨 있으면 짧게, 아니면 느슨하게. 숨은 탭은 건너뛴다(돌아올 때 읽는다).
+    const startPoll = (ms: number) => {
+      if (poll) clearInterval(poll);
+      poll = setInterval(() => {
+        if (visible()) router.refresh();
+      }, ms);
+    };
+
     const channel = supabase
       .channel(`request:${requestId}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "request_participants", filter: `request_id=eq.${requestId}` }, refresh)
+      // 요청 상태(추천 완료·확정)가 바뀌면 모두의 화면이 바뀐다.
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "outing_requests", filter: `id=eq.${requestId}` }, refresh)
+      // 첫 장소 추천 투표. 행에 요청 번호가 없어 거르지 못하므로 내 투표가 아닌 변경만 따르고, 다른 요청의 변경은 화면에서 걸러진다.
+      .on("postgres_changes", { event: "*", schema: "public", table: "votes" }, (payload) => {
+        const row = (payload.new ?? payload.old) as { user_id?: string } | null;
+        if (row?.user_id !== myId) refresh();
+      })
       // 항목이 열리거나 정해지면(상태 변화) 모두의 화면이 바뀐다.
       .on("postgres_changes", { event: "*", schema: "public", table: "outing_items", filter: `request_id=eq.${requestId}` }, refresh)
       // 투표자별 반응 수(진행 상황). 행은 RLS 로 그룹원에게만 오고, 다른 요청의 변경은 화면에서 걸러진다.
@@ -29,9 +66,43 @@ export function RequestLive({ requestId, myId }: { requestId: string; myId: stri
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "item_voters" }, (payload) => {
         if ((payload.new as { user_id?: string } | null)?.user_id !== myId) refresh();
       })
-      .subscribe();
+      .subscribe((status) => {
+        if (disposed) return;
+        if (status === "SUBSCRIBED") {
+          connected = true;
+          startPoll(SAFETY_POLL_MS);
+          // 끊겼다 복구되면 그 사이 놓친 변경을 한 번에 따라잡는다.
+          if (wasDown) refreshNow();
+          wasDown = false;
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+          connected = false;
+          wasDown = true;
+          startPoll(FALLBACK_POLL_MS);
+        }
+      });
+
+    const onVisibility = () => {
+      if (!visible()) {
+        hiddenAt = Date.now();
+        return;
+      }
+      // 숨어 있던 탭으로 돌아오면(휴대폰 잠금 해제 포함) 그동안의 변경을 바로 읽는다.
+      if (hiddenAt !== null && Date.now() - hiddenAt > HIDDEN_REFRESH_MS) refreshNow();
+      hiddenAt = null;
+    };
+    const onOnline = () => {
+      if (!connected) wasDown = true;
+      refreshNow();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", onOnline);
+
     return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", onOnline);
       if (timer.current) clearTimeout(timer.current);
+      if (poll) clearInterval(poll);
       void supabase.removeChannel(channel);
     };
   }, [requestId, myId, router]);
