@@ -199,7 +199,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
                 <p className="font-medium">{it.name}</p>
                 {it.address && <p className="text-xs text-zinc-500">{it.address}</p>}
                 {it.url && (
-                  <a href={it.url} target="_blank" rel="noopener noreferrer" className="text-xs underline">
+                  <a href={it.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-xs underline">
                     카카오맵에서 보기
                   </a>
                 )}
@@ -321,7 +321,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {request.status === "confirmed" ? (
         <details className="w-full text-left">
-          <summary className="cursor-pointer text-sm font-medium">함께 가는 사람 ({rows.length}명)</summary>
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">함께 가는 사람 ({rows.length}명)</summary>
           <div className="mt-2">
         <ul className="flex flex-col gap-2">
           {rows.map((p) => (
@@ -383,7 +383,7 @@ async function RequestDetail({ params }: { params: PageProps<"/groups/[id]/reque
 
       {rec && (request.status === "confirmed" ? (
         <details className="w-full text-left">
-          <summary className="cursor-pointer text-sm font-medium">추천 장소 다시 보기</summary>
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">추천 장소 다시 보기</summary>
           <div className="mt-2">
           <div className="mb-2 flex items-start justify-between gap-2">
             <ShareButton recommendationId={rec.id} />
