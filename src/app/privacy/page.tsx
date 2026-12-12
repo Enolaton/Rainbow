@@ -62,7 +62,7 @@ export default function PrivacyPage() {
             </tr>
             <tr>
               <td className={td}>이용 기록</td>
-              <td className={td}>그룹 가입, 일정 만들기 기록, 추천 결과, 투표, 확정한 코스</td>
+              <td className={td}>그룹 가입, 일정 만들기 기록, 추천 결과, 투표, 후보 카드에 대한 반응(좋아요·싫어요·보류), 확정한 코스</td>
               <td className={td}>서비스 제공</td>
             </tr>
           </tbody>
@@ -107,7 +107,7 @@ export default function PrivacyPage() {
             </tr>
             <tr>
               <td className={td}>카카오</td>
-              <td className={td}>이동시간 계산과 주변 식당·카페 검색. 출발 지역과 장소의 좌표만 전달하고 이용자를 알아볼 수 있는 정보는 보내지 않습니다.</td>
+              <td className={td}>이동시간 계산과 주변 식당·카페·술집 검색. 출발 지역과 장소의 좌표만 전달하고 이용자를 알아볼 수 있는 정보는 보내지 않습니다.</td>
               <td className={td}>대한민국</td>
             </tr>
           </tbody>
