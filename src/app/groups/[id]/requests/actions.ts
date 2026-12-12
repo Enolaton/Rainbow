@@ -126,7 +126,9 @@ export async function saveCondition(_prev: RequestFormState, form: FormData): Pr
   // 마지막 사람이 입력을 마쳤으면 바로 추천한다. 실패해도 조건 저장은 그대로이고, 화면에서 다시 시도할 수 있다.
   const { data: rows } = await supabase.from("request_participants").select("submitted_at").eq("request_id", requestId);
   if (rows && rows.length > 0 && rows.every((r) => r.submitted_at)) {
-    await runRecommendation(requestId);
+    const run = await runRecommendation(requestId);
+    // 계산에 실패하면 화면이 아무 말 없이 입력 상태로 남아 모두가 기다리게 된다. 알리고 다시 누르게 한다.
+    if (!run.ok && run.reason === "failed") redirect(`${here}?rec=failed`);
   }
 
   redirect(here);
@@ -149,8 +151,8 @@ export async function retryRecommendation(requestId: string, groupId: string): P
   const { data: request } = await supabase.from("outing_requests").select("status").eq("id", requestId).maybeSingle();
   if (!me || !request) redirect(here);
 
-  await runRecommendation(requestId, { force: request.status === "recommended" });
-  redirect(here);
+  const run = await runRecommendation(requestId, { force: request.status === "recommended" });
+  redirect(run.ok || run.reason !== "failed" ? here : `${here}?rec=failed`);
 }
 
 /** 추천 3곳 중 하나에 투표한다(바꿀 수 있다). 참여자만 할 수 있고, 검증은 DB 함수가 한다. */

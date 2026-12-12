@@ -25,6 +25,8 @@ import { createAdminClient } from "./supabase/admin.ts";
 export const SHORTLIST_SIZE = 8;
 export const TOP_N = 3;
 const CONCURRENCY = 4;
+/** 추천 계산을 시도하는 최대 횟수(일시적인 실패를 한 번 더 받아 준다). */
+const MAX_ATTEMPTS = 2;
 
 /** groups.type → 가중치 유형. 'couple' 은 데이트. */
 export function groupTypeOf(type: string): GroupType {
@@ -89,15 +91,21 @@ export async function runRecommendation(requestId: string, opts: { force?: boole
     claimed = true;
   }
 
-  try {
-    const exclude = opts.force ? await previouslyRecommended(db, requestId) : new Set<number>();
-    const id = await compute(db, request, participants.map((p) => p.user_id), exclude);
-    return { ok: true, recommendationId: id };
-  } catch (e) {
-    console.error("runRecommendation failed:", e instanceof Error ? e.message : "error");
-    if (claimed) await db.from("outing_requests").update({ status: "collecting" }).eq("id", requestId);
-    return { ok: false, reason: "failed" };
+  // 일시적인 오류(데이터베이스·외부 서비스의 순간 실패)로 처음 시도가 실패할 수 있어 한 번 더 시도한다.
+  // 두 번 모두 실패하면 원래 상태로 되돌리고, 어느 단계에서 왜 실패했는지 로그에 남긴다(2026-12-12 원인 미확인 실패 대비).
+  let lastError = "error";
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      const exclude = opts.force ? await previouslyRecommended(db, requestId) : new Set<number>();
+      const id = await compute(db, request, participants.map((p) => p.user_id), exclude);
+      return { ok: true, recommendationId: id };
+    } catch (e) {
+      lastError = e instanceof Error ? e.message : "error";
+      console.error(`runRecommendation failed (시도 ${attempt}/${MAX_ATTEMPTS}):`, lastError);
+    }
   }
+  if (claimed) await db.from("outing_requests").update({ status: "collecting" }).eq("id", requestId);
+  return { ok: false, reason: "failed" };
 }
 
 type Db = NonNullable<ReturnType<typeof createAdminClient>>;
@@ -259,7 +267,16 @@ async function compute(
         "place_id, cmrcl_age_rate, cmrcl_by_category, pay_cnt, pay_amt_min, pay_amt_max, temp, precipitation, precpt_type, pm10, pm25, air_idx, weather_alerts",
       ),
     ]);
-  if (!group || !inputs || !profiles || !places || !snaps) throw new Error("데이터를 읽지 못했어요");
+  if (!group || !inputs || !profiles || !places || !snaps) {
+    const failed = [
+      ["groups", group],
+      ["request_inputs", inputs],
+      ["profiles", profiles],
+      ["places", places],
+      ["latest_snapshots", snaps],
+    ].flatMap(([name, value]) => (value ? [] : [name as string]));
+    throw new Error(`데이터를 읽지 못했어요: ${failed.join(", ")}`);
+  }
 
   const year = new Date().getFullYear();
   const profileOf = new Map(profiles.map((p) => [p.id, p]));
@@ -286,7 +303,7 @@ async function compute(
     starts.set(key, { lat: Number(input.start_lat), lng: Number(input.start_lng) });
     startOfPerson.set(input.user_id, key);
   }
-  if (people.length !== userIds.length) throw new Error("입력이 빠진 참여자가 있어요");
+  if (people.length !== userIds.length) throw new Error(`입력이 빠진 참여자가 있어요(${people.length}/${userIds.length}명)`);
 
   const snapOf = new Map(snaps.map((s) => [s.place_id, s]));
 
@@ -404,6 +421,6 @@ async function compute(
     })
     .select("id")
     .single();
-  if (error || !saved) throw new Error("추천을 저장하지 못했어요");
+  if (error || !saved) throw new Error(`추천을 저장하지 못했어요: ${error?.code ?? "no row"}`);
   return saved.id as string;
 }
