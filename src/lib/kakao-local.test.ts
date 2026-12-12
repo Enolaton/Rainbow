@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { searchNearby } from "./kakao-local.ts";
+import { findCandidates, searchNearby } from "./kakao-local.ts";
 
 type Doc = { place_name: string; x: string; y: string; category_name: string; address_name: string; place_url: string };
 const doc = (n: number): Doc => ({
@@ -85,5 +85,76 @@ describe("searchNearby", () => {
     const r = await searchNearby({ lat: 37.55, lng: 126.94 }, "FD6", (n) => n.name !== "가게2");
     assert.equal(r?.some((n) => n.name === "가게2"), false);
     assert.equal(new Set(r?.map((n) => n.name)).size, r?.length);
+  });
+});
+
+describe("searchNearby 키워드·반경", () => {
+  const seen: string[] = [];
+  beforeEach(() => {
+    process.env.KAKAO_REST_API_KEY = "test-key";
+    seen.length = 0;
+  });
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    if (realKey === undefined) delete process.env.KAKAO_REST_API_KEY;
+    else process.env.KAKAO_REST_API_KEY = realKey;
+  });
+
+  /** 요청마다 반경별로 받을 개수를 정해 준다. 공원 키워드 응답은 분류 이름에 공원이 들어 있다. */
+  function mockByRadius(countByRadius: Record<string, number>) {
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      seen.push(url.pathname + "?" + url.searchParams.get("radius") + "&" + (url.searchParams.get("query") ?? ""));
+      const n = countByRadius[url.searchParams.get("radius") ?? ""] ?? 0;
+      const documents = Array.from({ length: n }, (_, i) => ({
+        place_name: `공원${i}`,
+        x: "126.94",
+        y: "37.55",
+        category_name: "여행 > 공원 > 도시근린공원",
+        address_name: "서울",
+        place_url: `http://place.map.kakao.com/${i}`,
+      }));
+      return new Response(JSON.stringify({ documents, meta: { is_end: true } }), { status: 200 });
+    }) as typeof fetch;
+  }
+
+  test("공원은 키워드 검색으로 찾는다", async () => {
+    mockByRadius({ "1000": 5 });
+    const r = await findCandidates({ lat: 37.55, lng: 126.94 }, "park", 30);
+    assert.equal(r?.length, 5);
+    assert.ok(seen[0].startsWith("/v2/local/search/keyword.json?1000&"), seen[0]);
+    assert.ok(seen[0].endsWith("&공원"), seen[0]);
+  });
+
+  test("식당은 분류 코드로 찾는다", async () => {
+    mockByRadius({ "1000": 5 });
+    await findCandidates({ lat: 37.55, lng: 126.94 }, "restaurant", 30);
+    assert.ok(seen[0].startsWith("/v2/local/search/category.json?1000&"), seen[0]);
+  });
+
+  test("후보가 3곳 미만이면 반경을 넓혀 한 번 더 찾고 더 많은 쪽을 쓴다", async () => {
+    mockByRadius({ "1000": 1, "2000": 6 });
+    const r = await findCandidates({ lat: 37.55, lng: 126.94 }, "park", 30);
+    assert.equal(r?.length, 6);
+    assert.equal(seen.length, 2);
+    assert.ok(seen[1].includes("?2000&"), seen[1]);
+  });
+
+  test("넓혀도 더 없으면 처음 결과를 쓴다", async () => {
+    mockByRadius({ "1000": 2, "2000": 2 });
+    const r = await findCandidates({ lat: 37.55, lng: 126.94 }, "park", 30);
+    assert.equal(r?.length, 2);
+  });
+
+  test("처음에 3곳 이상이면 넓히지 않는다", async () => {
+    mockByRadius({ "1000": 3, "2000": 9 });
+    const r = await findCandidates({ lat: 37.55, lng: 126.94 }, "park", 30);
+    assert.equal(r?.length, 3);
+    assert.equal(seen.length, 1);
+  });
+
+  test("찾는 방법이 없는 종류는 null", async () => {
+    mockByRadius({});
+    assert.equal(await findCandidates({ lat: 37.55, lng: 126.94 }, "shopping", 30), null);
   });
 });

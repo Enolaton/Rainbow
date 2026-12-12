@@ -1,7 +1,17 @@
 // 카카오 로컬 검색 호출(서버 전용). 키는 서버 환경 변수 KAKAO_REST_API_KEY 에만 둔다.
 // 출발 지역(지하철역)을 찾는 데만 쓴다. 검색어는 외부에 보내지만 사용자 식별 정보는 보내지 않는다.
 
-import { parseNearby, type Nearby, type NearbyCategory } from "./itinerary.ts";
+import {
+  acceptsNearby,
+  KIND_SEARCH,
+  MIN_CANDIDATES,
+  parseNearby,
+  SEARCH_RADIUS_M,
+  WIDE_RADIUS_M,
+  type ItemKind,
+  type Nearby,
+  type NearbySearch,
+} from "./itinerary.ts";
 import { parseStations, type Region } from "./regions.ts";
 
 const URL = "https://dapi.kakao.com/v2/local/search/keyword.json";
@@ -34,6 +44,7 @@ export async function searchStations(query: string): Promise<Region[] | null> {
 }
 
 const CATEGORY_URL = "https://dapi.kakao.com/v2/local/search/category.json";
+const KEYWORD_URL = "https://dapi.kakao.com/v2/local/search/keyword.json";
 
 /** 보여 줄 후보 수와, 걸러낸 뒤에도 모자랄 때 더 받아 올 최대 쪽 수(한 쪽 15곳, 카카오 한도 45곳) */
 const SHOW = 10;
@@ -42,10 +53,15 @@ const MAX_PAGES = 3;
 async function fetchCategoryPage(
   key: string,
   center: { lat: number; lng: number },
-  category: NearbyCategory,
+  search: NearbySearch,
   page: number,
+  radius: number,
 ): Promise<{ items: Nearby[]; end: boolean } | null> {
-  const url = `${CATEGORY_URL}?category_group_code=${category}&x=${center.lng}&y=${center.lat}&radius=1000&sort=distance&size=15&page=${page}`;
+  const place = `x=${center.lng}&y=${center.lat}&radius=${radius}&sort=distance&size=15&page=${page}`;
+  const url =
+    typeof search === "string"
+      ? `${CATEGORY_URL}?category_group_code=${search}&${place}`
+      : `${KEYWORD_URL}?query=${encodeURIComponent(search.keyword)}&${place}`;
   const res = await fetch(url, {
     headers: { Authorization: `KakaoAK ${key}` },
     cache: "no-store",
@@ -66,9 +82,10 @@ async function fetchCategoryPage(
  */
 export async function searchNearby(
   center: { lat: number; lng: number },
-  category: NearbyCategory,
+  search: NearbySearch,
   accept: (n: Nearby) => boolean = () => true,
   limit: number = SHOW,
+  radius: number = SEARCH_RADIUS_M,
 ): Promise<Nearby[] | null> {
   const key = process.env.KAKAO_REST_API_KEY?.trim();
   if (!key) {
@@ -86,12 +103,12 @@ export async function searchNearby(
     }
   };
   try {
-    const first = await fetchCategoryPage(key, center, category, 1);
+    const first = await fetchCategoryPage(key, center, search, 1, radius);
     if (!first) return null;
     add(first.items);
     if (!first.end && found.length < limit) {
       const pages = Array.from({ length: MAX_PAGES - 1 }, (_, i) => i + 2);
-      const rest = await Promise.all(pages.map((p) => fetchCategoryPage(key, center, category, p).catch(() => null)));
+      const rest = await Promise.all(pages.map((p) => fetchCategoryPage(key, center, search, p, radius).catch(() => null)));
       for (const r of rest) {
         if (!r) break;
         add(r.items);
@@ -103,4 +120,18 @@ export async function searchNearby(
     console.error("kakao category failed:", e instanceof Error ? e.name : "error");
     return found.length > 0 ? found.slice(0, limit) : null;
   }
+}
+
+/**
+ * 종류에 맞는 후보를 찾는다. 반경 SEARCH_RADIUS_M 안에서 MIN_CANDIDATES 곳이 안 되면 WIDE_RADIUS_M 로 한 번 더 찾고,
+ * 더 많이 찾은 쪽을 쓴다(넓힌 쪽이 실패하면 처음 결과를 그대로 쓴다). 찾을 수 없는 종류이거나 호출이 실패하면 null.
+ */
+export async function findCandidates(center: { lat: number; lng: number }, kind: ItemKind, limit: number): Promise<Nearby[] | null> {
+  const search = KIND_SEARCH[kind];
+  if (!search) return null;
+  const accept = (n: Nearby) => acceptsNearby(kind, n);
+  const near = await searchNearby(center, search, accept, limit, SEARCH_RADIUS_M);
+  if (near === null || near.length >= MIN_CANDIDATES) return near;
+  const wide = await searchNearby(center, search, accept, limit, WIDE_RADIUS_M);
+  return wide !== null && wide.length > near.length ? wide : near;
 }

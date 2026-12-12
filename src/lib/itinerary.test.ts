@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptsKind, ADDABLE_KINDS, ITEM_KINDS, KIND_CATEGORY, KIND_LABELS, NEARBY_CATEGORIES, parseCategory, parseNearby, pickDeck, likesNeeded, reactErrorMessage, DECK_SIZE, REACTIONS, deadlineLimit, parseDeadlineHours, remainingLabel, groupScore, pickNextDeck, MAX_DEADLINE_HOURS, deadlinePassed, withoutPlaces, type Nearby } from "./itinerary.ts";
+import { acceptsKind, acceptsNearby, ADDABLE_KINDS, ITEM_KINDS, KIND_SEARCH, KIND_LABELS, NEARBY_CATEGORIES, parseCategory, parseNearby, pickDeck, likesNeeded, reactErrorMessage, DECK_SIZE, REACTIONS, deadlineLimit, parseDeadlineHours, remainingLabel, groupScore, pickNextDeck, MAX_DEADLINE_HOURS, deadlinePassed, withoutPlaces, type Nearby } from "./itinerary.ts";
 
 test("주변 검색 응답: 이름·좌표가 맞는 것만, 도로명 주소를 먼저 쓴다", () => {
   const body = {
@@ -30,6 +30,7 @@ test("주변 검색 응답: 이름·좌표가 맞는 것만, 도로명 주소를
     url: "https://place.map.kakao.com/1",
     kind_label: "한식 · 국밥",
     group: "한식",
+    categoryName: "음식점 > 한식 > 국밥",
   });
   assert.equal(r[1].url, null);
   assert.equal(r[1].kind_label, "");
@@ -92,7 +93,10 @@ test("반응 종류는 DB 의 item_reactions 제약과 같다", async () => {
 test("항목 종류: 라벨이 모든 종류에 있고, 담을 수 있는 종류는 모두 검색 분류가 있다", () => {
   for (const k of ITEM_KINDS) assert.ok(KIND_LABELS[k], k);
   assert.ok(ADDABLE_KINDS.every((k) => ITEM_KINDS.includes(k) && k !== "place"));
-  for (const k of ADDABLE_KINDS) assert.ok(KIND_CATEGORY[k] && NEARBY_CATEGORIES.includes(KIND_CATEGORY[k]!), k);
+  for (const k of ADDABLE_KINDS) {
+    const search = KIND_SEARCH[k];
+    assert.ok(search && (typeof search === "string" ? NEARBY_CATEGORIES.includes(search) : search.keyword.length > 0), k);
+  }
 });
 
 test("항목 종류는 DB 마이그레이션의 kind 제약과 같다", async () => {
@@ -305,6 +309,39 @@ test("withoutPlaces: 이름이 같아도 좌표가 다르면 다른 가게라 �
 test("withoutPlaces: 제외할 곳이 없으면 그대로 돌려준다", () => {
   const nearby = [mk("가", "한식", 0), mk("나", "일식", 1)];
   assert.equal(withoutPlaces(nearby, []).length, 2);
+});
+
+const mkPark = (name: string, categoryName: string): Nearby => {
+  const { group, label } = parseCategory(categoryName);
+  return { name, address: "서울", lat: 37.5, lng: 127, url: null, kind_label: label, group, categoryName };
+};
+
+test("parseCategory: 공원은 분류 위치와 상관없이 공원으로 묶고 세부 분류를 붙인다", () => {
+  assert.deepEqual(parseCategory("여행 > 공원 > 도시근린공원"), { group: "공원", label: "공원 · 도시근린공원" });
+  assert.deepEqual(parseCategory("여행 > 관광,명소 > 공원 > 한강시민공원"), { group: "공원", label: "공원 · 한강시민공원" });
+  assert.deepEqual(parseCategory("여행 > 공원"), { group: "공원", label: "공원" });
+  assert.deepEqual(parseCategory("음식점 > 한식 > 곰탕"), { group: "한식", label: "한식 · 곰탕" });
+});
+
+test("acceptsNearby: 공원은 분류에 공원이 있고 시설 이름이 아닌 것만 받는다", () => {
+  assert.ok(acceptsNearby("park", mkPark("서울숲", "여행 > 공원 > 도시근린공원")));
+  assert.ok(acceptsNearby("park", mkPark("뚝섬한강공원", "여행 > 관광,명소 > 공원 > 한강시민공원")));
+  assert.ok(!acceptsNearby("park", mkPark("공원약국", "의료,건강 > 약국")));
+  // 카카오의 "공원시설물" 분류는 이름에 공원이 들어가지만 음수대·벤치 같은 시설이다(프리뷰에서 실제로 나왔다)
+  assert.ok(!acceptsNearby("park", mkPark("창천근린공원 음수대", "여행 > 관광,명소 > 공원시설물")));
+  assert.ok(!acceptsNearby("park", mkPark("공원 정자", "여행 > 공원시설물")));
+  assert.ok(!acceptsNearby("park", mkPark("서울숲 공영주차장", "교통,수송 > 주차장")));
+  assert.ok(!acceptsNearby("park", mkPark("서울숲 공원 화장실", "여행 > 공원 > 도시근린공원")));
+  assert.ok(!acceptsNearby("park", mkPark("공원 앞 카페", "음식점 > 카페")));
+  // 나머지 종류는 큰 분류로 거른다
+  assert.ok(acceptsNearby("cafe", mkPark("카페", "음식점 > 카페")));
+  assert.ok(!acceptsNearby("restaurant", mkPark("술집", "음식점 > 술집 > 호프")));
+});
+
+test("parseNearby: 분류 이름 전체를 남긴다", () => {
+  const out = parseNearby({ documents: [{ place_name: "서울숲", x: "127.04", y: "37.54", category_name: "여행 > 공원 > 도시근린공원", address_name: "서울" }] });
+  assert.equal(out[0].categoryName, "여행 > 공원 > 도시근린공원");
+  assert.equal(out[0].group, "공원");
 });
 
 test("deadlinePassed: 마감이 없거나 읽을 수 없으면 지나지 않은 것이다", () => {

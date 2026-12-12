@@ -16,15 +16,24 @@ export const KIND_LABELS: Record<ItemKind, string> = {
   drink: "술",
   activity: "체험",
 };
-/** 지금 화면에서 직접 담을 수 있는 종류(카카오 음식점·카페 검색). 나머지 종류는 카드 추천 단계에서 연다. */
-export const ADDABLE_KINDS: readonly ItemKind[] = ["restaurant", "cafe", "drink"];
-/** 담을 수 있는 종류별로 찾는 카카오 분류. 식당과 술은 둘 다 음식점(FD6)에서 찾는다. */
-export const KIND_CATEGORY: Partial<Record<ItemKind, NearbyCategory>> = { restaurant: "FD6", cafe: "CE7", drink: "FD6" };
+/** 지금 화면에서 직접 담을 수 있는 종류(카카오 음식점·카페·공원 검색). 쇼핑·문화·체험은 다음 단계에서 연다. */
+export const ADDABLE_KINDS: readonly ItemKind[] = ["restaurant", "cafe", "drink", "park"];
+/**
+ * 담을 수 있는 종류별로 카카오에서 찾는 방법. 식당과 술은 둘 다 음식점(FD6)에서, 카페는 CE7 에서 찾고,
+ * 공원은 카카오에 분류 코드가 없어 키워드("공원")로 찾은 뒤 분류 이름으로 거른다(acceptsNearby).
+ */
+export const KIND_SEARCH: Partial<Record<ItemKind, NearbySearch>> = { restaurant: "FD6", cafe: "CE7", drink: "FD6", park: { keyword: "공원" } };
+/** 후보를 찾는 첫 반경(m). 후보가 MIN_CANDIDATES 곳 미만이면 WIDE_RADIUS_M 로 한 번 더 찾는다. */
+export const SEARCH_RADIUS_M = 1000;
+export const WIDE_RADIUS_M = 2000;
+export const MIN_CANDIDATES = 3;
 export const MAX_ITEMS = 12;
 
 /** 카카오 장소 분류 코드: 음식점, 카페 */
 export type NearbyCategory = "FD6" | "CE7";
 export const NEARBY_CATEGORIES: readonly NearbyCategory[] = ["FD6", "CE7"];
+/** 후보를 찾는 방법: 카카오 분류 코드, 또는 키워드. */
+export type NearbySearch = NearbyCategory | { keyword: string };
 
 export interface Nearby {
   name: string;
@@ -34,8 +43,10 @@ export interface Nearby {
   url: string | null;
   /** 화면에 보여 줄 분류. 예: "한식 · 곰탕", "일식 · 참치회", "분식" */
   kind_label: string;
-  /** 카카오 분류의 2단계(큰 분류). 예: "한식", "술집", "카페". 없으면 빈 문자열 */
+  /** 카카오 분류의 2단계(큰 분류). 예: "한식", "술집", "카페", "공원". 없으면 빈 문자열 */
   group: string;
+  /** 카카오가 준 분류 이름 전체. 예: "여행 > 공원 > 도시근린공원". 공원처럼 분류 코드가 없는 종류를 거를 때 쓴다. */
+  categoryName?: string;
 }
 
 const KAKAO_PLACE_URL = /^https:\/\/place\.map\.kakao\.com\//;
@@ -46,6 +57,9 @@ const DETAIL_GROUPS = ["한식", "일식", "양식", "중식"];
 /** 카카오 분류 문자열("음식점 > 한식 > 곰탕")을 큰 분류와 화면용 문구로 나눈다. */
 export function parseCategory(categoryName: unknown): { group: string; label: string } {
   const parts = typeof categoryName === "string" ? categoryName.split(">").map((p) => p.trim()).filter(Boolean) : [];
+  // 공원은 "여행 > 공원 > 도시근린공원"처럼 오지만 "여행 > 관광,명소 > 공원 > …"로 올 수도 있어 위치와 상관없이 찾는다.
+  const parkAt = parts.indexOf("공원");
+  if (parkAt >= 1) return { group: "공원", label: parts[parkAt + 1] ? `공원 · ${parts[parkAt + 1]}` : "공원" };
   const group = parts[1] ?? "";
   const detail = parts[2] ?? "";
   const label = group && detail && DETAIL_GROUPS.includes(group) ? `${group} · ${detail}` : group;
@@ -60,6 +74,17 @@ export function acceptsKind(kind: ItemKind, group: string): boolean {
   if (kind === "restaurant") return group !== "" && !NOT_RESTAURANT.includes(group);
   if (kind === "drink") return group === "술집";
   return group === "카페" || group === "간식";
+}
+
+const NOT_PARK_NAME = /주차장|화장실|매표소|관리사무소|입구|체육관|도서관|어린이집|음수대|시설물/;
+
+/**
+ * 후보가 이 종류에 맞는지: 공원은 분류 이름의 한 단계가 정확히 "공원"이어야 한다("공원시설물"처럼 이름에 공원이 들어간 분류는
+ * 음수대·벤치 같은 시설이라 받지 않는다). 시설 이름(주차장·화장실 등)도 뺀다. 나머지는 큰 분류로 거른다.
+ */
+export function acceptsNearby(kind: ItemKind, n: Nearby): boolean {
+  if (kind === "park") return n.group === "공원" && !NOT_PARK_NAME.test(n.name);
+  return acceptsKind(kind, n.group);
 }
 
 /** 카카오 키워드/카테고리 검색 응답을 후보로 바꾼다. 좌표가 이상하거나 이름이 없으면 건너뛴다. 카카오가 가까운 순으로 주므로 순서는 그대로 둔다. */
@@ -77,7 +102,8 @@ export function parseNearby(body: unknown, limit = 15): Nearby[] {
     const raw = typeof d.place_url === "string" ? d.place_url.replace(/^http:\/\//, "https://") : "";
     const url = KAKAO_PLACE_URL.test(raw) ? raw : null;
     const { group, label } = parseCategory(d.category_name);
-    out.push({ name, address: (road || addr).slice(0, 100), ...p, url, kind_label: label, group });
+    const categoryName = typeof d.category_name === "string" ? d.category_name.slice(0, 100) : "";
+    out.push({ name, address: (road || addr).slice(0, 100), ...p, url, kind_label: label, group, categoryName });
   }
   return out.slice(0, limit);
 }
